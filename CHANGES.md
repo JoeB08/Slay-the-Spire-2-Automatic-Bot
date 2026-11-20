@@ -592,3 +592,29 @@ Full write-ups are in the Done sections above and in git history.
   whenever a decent attack is in hand. Raising the threshold to 2 would trade
   a little damage for a far better chance of holding the card when it is
   needed. Needs a measured set before tuning — do not guess.
+- **Block was being read as an alternative to escaping, and it is not one.**
+  `_alternative_value` returned `max(block, damage)`, so a Defend above
+  `DEATH_CLOCK_WEAK_PLAY_BAR` suppressed the escape. But Block cannot stop the
+  eating — when the clock expires we die through any amount of it — so Block is
+  never "the better use of the energy" *instead of* escaping. Damage still can
+  be, because killing the boss ends the fight and the clock with it, so damage
+  alone now sets the bar. The Block genuinely needed to survive this turn's
+  attack is still protected, by `can_still_block`, which `last_chance` already
+  bypasses. (The Insatiable does attack while the clock runs — 21, 22, 28, 30
+  and 8x2/10x2 were all logged — so Block is not useless in the fight; it is
+  only useless *against the clock*.)
+- **The bot now reads the draw and discard piles to count its escapes.** The
+  game exposes both as full card lists, not just sizes, so this is readable
+  rather than guessed. It matters because the hand is discarded at end of turn:
+  holding an escape does not keep it, it bets on drawing it again. That bet is
+  fine with spares in the deck and fatal with none, so the **last** escape is
+  played at `DEATH_CLOCK_LAST_ESCAPE_SLACK = 2` turns rather than held for a
+  turn that may arrive without it. This is what the 14 logged discards were.
+  With a replacement still in a pile the old patience is unchanged.
+- **Three of the new tests passed for the wrong reason until a mutation check
+  caught them.** A `Defend+` for exactly 8 Block sits on the 8.0 bar, where
+  `<=` makes it displaceable either way; and a plain `Strike` is weak enough
+  that `worth_displacing` fires without the new rule. Both were rewritten
+  (14 Block, and a 20-damage attack) and each behaviour is now pinned from
+  both sides. **Lesson: a new test that passes immediately has not been shown
+  to test anything — break the code and watch it fail.**

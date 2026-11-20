@@ -259,6 +259,12 @@ WEAK_DAMAGE_REDUCTION = 0.25
 # With the countdown this low, escaping outranks even a Block we need: if the
 # clock runs out we die regardless of how much Block is up.
 DEATH_CLOCK_LAST_CHANCE = 1
+# The escape is a finite, degrading resource: its cost grows by 1 each play,
+# and the hand is discarded at end of turn, so an escape "saved" is an escape
+# returned to the deck. With none left in the draw or discard pile there is
+# nothing to draw, so the last one is spent at this much slack rather than
+# held for a turn that may arrive without it.
+DEATH_CLOCK_LAST_ESCAPE_SLACK = 2
 # While the clock has slack the escape only displaces a weak play. Roughly a
 # basic Strike: anything hitting harder, or any Power, is the better use of
 # the energy because the fight still has to be won, not merely survived.
@@ -2672,6 +2678,21 @@ def _step_death_clock(
             and c.get("can_play") is True
             and _cost_int(c) <= gs.energy
         ]
+        # How many escapes exist outside the hand. The game exposes the whole
+        # draw and discard piles, not just their sizes, so this is readable
+        # rather than guessed. It matters because the hand is discarded at end
+        # of turn: holding an escape does not keep it, it bets on drawing it
+        # again. That bet is fine with several in the deck and fatal with one,
+        # so the last escape is played rather than risked.
+        held = len(escapes)
+        elsewhere = sum(
+            1
+            for pile in (gs.player.get("draw_pile") or [],
+                         gs.player.get("discard_pile") or [])
+            for c in pile
+            if _delays_death_clock(c, clock_name)
+        )
+        last_escape = held > 0 and elsewhere == 0
         if escapes:
             cheapest = min(escapes, key=_cost_int)
             energy_after = gs.energy - _cost_int(cheapest)
@@ -2689,13 +2710,19 @@ def _step_death_clock(
             has_power = any((c.get("type") or "").lower() == "power" for c in others)
             target = _lowest_hp_enemy(active_enemies)
 
+            # Block is NOT an alternative to the escape, and crediting it
+            # here was wrong: Block cannot stop the eating. When the clock
+            # expires we die through any amount of Block, so a Defend can
+            # never be "the better use of the energy" *instead of* escaping.
+            # Damage still can -- killing the boss ends the fight and the
+            # clock with it -- so damage alone sets the bar. The Block we
+            # genuinely need to survive this turn's attack is protected
+            # separately, by `can_still_block` below.
             def _alternative_value(card: dict[str, Any]) -> float:
-                block = _effective_block(card, dexterity)
-                damage = (
+                return float(
                     _effective_damage(card, target, shiv_bonus, hand)
                     if target is not None else _card_damage(card)
                 )
-                return max(float(block), float(damage))
 
             best_alternative = max(
                 (_alternative_value(c) for c in others), default=0.0
@@ -2712,7 +2739,13 @@ def _step_death_clock(
             can_still_block = (not must_block) or energy_after >= cheapest_block
             last_chance = clock_turns <= DEATH_CLOCK_LAST_CHANCE
 
-            if (worth_displacing and can_still_block) or last_chance:
+            # With no replacement in either pile, "wait and see" ends the
+            # fight: the card is discarded at end of turn and may not come
+            # back before the clock does. One turn of slack is not enough to
+            # risk it on a shuffle.
+            must_not_waste = last_escape and clock_turns <= DEATH_CLOCK_LAST_ESCAPE_SLACK
+
+            if (worth_displacing and can_still_block) or last_chance or must_not_waste:
                 fields = {"card_index": cheapest["index"]}
                 if _needs_target(cheapest):
                     fields["target"] = _choose_target(cheapest, active_enemies)["entity_id"]

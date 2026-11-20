@@ -230,3 +230,89 @@ def test_an_ordinary_buff_is_not_a_death_clock():
                  "Your attacks deal 25% less damage."):
         enemy = {"status": [{"name": "Whatever", "amount": 3, "text": text}]}
         assert combat._death_clock([enemy]) is None, text
+
+
+# --- Block is not a substitute for escaping -----------------------------------
+
+def _state_with_piles(sandpit, hand, draw=(), discard=()):
+    """Like _state, but with the draw and discard piles filled in. The game
+    exposes both as full card lists, which is what makes counting possible."""
+    gs = _state(sandpit, hand=hand)
+    gs.raw["player"]["draw_pile"] = [dict(c) for c in draw]
+    gs.raw["player"]["discard_pile"] = [dict(c) for c in discard]
+    gs.raw["player"]["draw_pile_count"] = len(draw)
+    gs.raw["player"]["discard_pile_count"] = len(discard)
+    return gs
+
+
+# 14, not 8: DEATH_CLOCK_WEAK_PLAY_BAR is 8.0 and the comparison is `<=`, so a
+# Defend for exactly 8 is "weak enough to displace" either way and cannot tell
+# the two behaviours apart. A mutation check caught this test passing with the
+# old block-crediting code still in place.
+BIG_DEFEND = {"name": "Bulwark+", "cost": "1", "type": "Skill", "can_play": True,
+              "index": 7, "description": "Gain 14 Block.", "target_type": "Self"}
+
+
+def test_block_never_outranks_the_escape():
+    """Block cannot stop the eating -- when the clock expires we die through
+    any amount of it -- so a Defend must never be read as the better use of
+    the energy instead of escaping."""
+    gs = _state_with_piles(3, hand=(ESCAPE, BIG_DEFEND, SOOT), draw=(ESCAPE,))
+    action, fields = combat._decide(gs)
+    played = next((c for c in gs.hand if c["index"] == fields.get("card_index")), None)
+    assert action == "play_card"
+    assert played is not None and played["name"] == "Frantic Escape"
+
+
+# --- reading the piles --------------------------------------------------------
+
+def test_the_last_escape_is_played_not_held():
+    """With no escape in either pile there is nothing to draw, and the hand is
+    discarded at end of turn -- so holding it bets the run on a shuffle.
+
+    BIG_HIT, not STRIKE: a 20-damage attack puts `best_alternative` above
+    DEATH_CLOCK_WEAK_PLAY_BAR so `worth_displacing` is False. Without that the
+    escape is played for the ordinary reason and the test proves nothing --
+    a mutation check caught exactly that."""
+    gs = _state_with_piles(2, hand=(ESCAPE, BIG_HIT, SOOT), draw=(STRIKE,), discard=(STRIKE,))
+    action, fields = combat._decide(gs)
+    played = next((c for c in gs.hand if c["index"] == fields.get("card_index")), None)
+    assert action == "play_card"
+    assert played is not None and played["name"] == "Frantic Escape"
+
+
+def test_another_escape_in_the_draw_pile_buys_patience():
+    """With a replacement still in the deck the clock keeps its slack and real
+    damage is the better play -- the point of not escaping every single turn."""
+    gs = _state_with_piles(3, hand=(ESCAPE, BIG_HIT, SOOT), draw=(ESCAPE, STRIKE))
+    action, fields = combat._decide(gs)
+    played = next((c for c in gs.hand if c["index"] == fields.get("card_index")), None)
+    assert played is not None and played["name"] != "Frantic Escape"
+
+
+def test_an_escape_in_the_discard_pile_still_counts():
+    """The discard pile is reshuffled into the draw pile, so a card there is
+    not lost and does not make this one the last."""
+    gs = _state_with_piles(3, hand=(ESCAPE, BIG_HIT, SOOT), discard=(ESCAPE,))
+    action, fields = combat._decide(gs)
+    played = next((c for c in gs.hand if c["index"] == fields.get("card_index")), None)
+    assert played is not None and played["name"] != "Frantic Escape"
+
+
+def test_a_strong_attack_still_wins_while_escapes_remain():
+    """The mirror of the test above: same strong attack, same low clock, but a
+    replacement escape in the draw pile -- so the fight is still worth racing
+    and the last-escape rule must NOT fire."""
+    gs = _state_with_piles(2, hand=(ESCAPE, BIG_HIT, SOOT), draw=(ESCAPE, STRIKE))
+    action, fields = combat._decide(gs)
+    played = next((c for c in gs.hand if c["index"] == fields.get("card_index")), None)
+    assert played is not None and played["name"] == "Murder+"
+
+
+def test_the_last_escape_is_held_while_the_clock_has_real_slack():
+    """Being the last escape is not on its own a reason to burn it: at 4 turns
+    there is time to draw, deal damage, and escape later at the higher cost."""
+    gs = _state_with_piles(4, hand=(ESCAPE, BIG_HIT, SOOT), draw=(STRIKE,), discard=(STRIKE,))
+    action, fields = combat._decide(gs)
+    played = next((c for c in gs.hand if c["index"] == fields.get("card_index")), None)
+    assert played is not None and played["name"] == "Murder+"
