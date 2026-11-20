@@ -2264,9 +2264,21 @@ def _reachable_damage(
 # reached floor 33 and was eaten while attacking into it. Frantic Escape is a
 # *Status* card, so without this the clog rule would rank it as dead weight
 # and discard the one card that saves the run.
-_DEATH_CLOCK_RE = re.compile(
-    r"in (\d+) turns?, you will .*die", re.IGNORECASE
-)
+# The sentence is prose and it changes shape. Sandpit counts down in words
+# while there is time -- "In 3 turns, you will be eaten and die." -- but on the
+# final turn it stops giving a number and names the enemy instead:
+#
+#     "When The Insatiable takes its turn, you will be eaten and die."
+#
+# Matching on "in N turns" therefore detected the clock at 2, 3, 4 and 5 and
+# went blind at 1, which is the only turn where this step decides anything:
+# `last_chance` could never fire, so the bot played Strike into a 321 HP boss
+# and was eaten. 27 of those one-turn statuses are in the 2026-11-20 logs.
+# So: recognise the clock by what it *means*, and take the number from
+# `amount`, which is an integer the game maintains and never rephrases.
+_DEATH_CLOCK_RE = re.compile(r"you will\b[^.]*\bdie", re.IGNORECASE)
+# Only a fallback, for a clock that somehow arrives without an amount.
+_DEATH_CLOCK_TURNS_RE = re.compile(r"in (\d+) turns?\b", re.IGNORECASE)
 
 
 def _death_clock(enemies: list[dict[str, Any]]) -> tuple[str, int] | None:
@@ -2274,11 +2286,17 @@ def _death_clock(enemies: list[dict[str, Any]]) -> tuple[str, int] | None:
     for enemy in enemies:
         for status in enemy.get("status", []) or []:
             text = status.get("text") or status.get("description") or ""
-            m = _DEATH_CLOCK_RE.search(text)
-            if m:
-                name = status.get("name") or status.get("id") or ""
-                turns = status.get("amount")
-                return name, int(turns if turns is not None else m.group(1))
+            if not _DEATH_CLOCK_RE.search(text):
+                continue
+            name = status.get("name") or status.get("id") or ""
+            turns = status.get("amount")
+            if turns is None:
+                m = _DEATH_CLOCK_TURNS_RE.search(text)
+                # No number anywhere: treat it as imminent rather than as
+                # slack. Being wrong early costs a card; being wrong late
+                # costs the run.
+                turns = m.group(1) if m else 1
+            return name, int(turns)
     return None
 
 

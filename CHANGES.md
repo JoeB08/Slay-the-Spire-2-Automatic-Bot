@@ -570,3 +570,25 @@ Full write-ups are in the Done sections above and in git history.
 - Act bosses are **54% of all deaths** (19 of 35) and kill ~half of what
   reaches them: 42% at floor 17, 50% at floor 33. The 13 floor-17 deaths
   span six bosses, so no boss-specific mechanic explains it.
+- **The Insatiable's death clock was invisible on the only turn that mattered.**
+  Sandpit counts down in prose — "In 3 turns, you will be eaten and die." —
+  but on the **final** turn the game stops giving a number:
+  "When The Insatiable takes its turn, you will be eaten and die." The old
+  `_DEATH_CLOCK_RE` required `in (\d+) turns?,`, so it detected the clock at
+  5, 4, 3 and 2 and returned `None` at 1. Since `DEATH_CLOCK_LAST_CHANCE = 1`
+  is the whole point of the step, `last_chance` could never fire: the bot
+  played Strike into a 321 HP boss and was eaten. Fixed by matching what the
+  status *means* (`you will ... die`) and taking the count from `amount`, an
+  integer the game maintains and never rephrases.
+  The existing test suite passed throughout, because its fixture used the
+  "In 4 turns" text for *every* amount — a string the game never sends at 1.
+  **Lesson: when a fixture hardcodes one phrasing, it is testing the fixture.**
+  Capture the real text at each value, especially the boundary.
+- **Open question, not yet changed:** across three logged Insatiable fights the
+  bot ended a turn still holding a playable Frantic Escape **14 times**. The
+  hand is discarded at end of turn, so each of those threw the card away. With
+  `DEATH_CLOCK_LAST_CHANCE = 1` the plan depends on *drawing* an escape on the
+  single final turn, and `worth_displacing` keeps it from playing one earlier
+  whenever a decent attack is in hand. Raising the threshold to 2 would trade
+  a little damage for a far better chance of holding the card when it is
+  needed. Needs a measured set before tuning — do not guess.

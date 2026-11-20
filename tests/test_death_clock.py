@@ -26,11 +26,24 @@ SOOT = {"name": "Soot", "cost": "0", "type": "Status", "can_play": False,
         "index": 2, "description": "Unplayable.", "target_type": "Self"}
 
 
+# The wording the game actually uses, which is NOT one template. At 2 or more
+# turns it counts down in words; on the final turn it stops giving a number
+# and names the enemy instead. Captured from logs/run_20261120_055822.jsonl:
+# 27 occurrences of the one-turn form. A fixture that uses the "In N turns"
+# text for every value tests a string the game never sends at 1 -- which is
+# how the bot shipped a death-clock step that went blind on the only turn
+# where it decides anything.
+def sandpit_text(amount):
+    if amount is not None and amount <= 1:
+        return "When The Insatiable takes its turn, you will be eaten and die."
+    return "In %d turns, you will be eaten and die." % amount
+
+
 def _state(sandpit, hand=(ESCAPE, STRIKE, SOOT)):
     status = []
     if sandpit is not None:
         status.append({"name": "Sandpit", "amount": sandpit, "type": "Buff",
-                       "text": "In 4 turns, you will be eaten and die."})
+                       "text": sandpit_text(sandpit)})
     return GameState({
         "state_type": "boss",
         "run": {"act": 2, "floor": 33, "ascension": 0},
@@ -179,3 +192,41 @@ class TestPenaltyChoices:
     def test_ordinary_cards_are_not_penalties(self):
         assert combat._penalty_cost({"name": "Strike",
                                      "description": "Deal 6 damage."}) == 0.0
+
+
+# --- the final turn, which is the whole fight ---------------------------------
+
+def test_the_last_turn_wording_is_still_a_death_clock():
+    """At one turn left the game stops saying "In N turns". The clock must
+    still be read, because this is the only turn the escape has to be played."""
+    enemy = {"status": [{"name": "Sandpit", "amount": 1, "type": "Buff",
+                         "text": sandpit_text(1)}]}
+    assert combat._death_clock([enemy]) == ("Sandpit", 1)
+
+
+def test_escapes_on_the_final_turn_even_with_damage_in_hand():
+    """The bug that let The Insatiable eat the bot: at Sandpit 1 it played
+    Strike into a 321 HP boss instead of the escape, because the clock was
+    never detected and so `last_chance` could not fire."""
+    gs = _state(1)
+    action, fields = combat._decide(gs)
+    played = next((c for c in gs.hand if c["index"] == fields.get("card_index")), None)
+    assert action == "play_card"
+    assert played is not None and played["name"] == "Frantic Escape"
+
+
+def test_the_turn_count_comes_from_amount_not_the_sentence():
+    """`amount` is the authoritative counter; the sentence is prose that
+    changes shape. Where they can both be read, amount wins."""
+    enemy = {"status": [{"name": "Sandpit", "amount": 2, "type": "Buff",
+                         "text": "In 4 turns, you will be eaten and die."}]}
+    assert combat._death_clock([enemy]) == ("Sandpit", 2)
+
+
+def test_an_ordinary_buff_is_not_a_death_clock():
+    """The broadened match must not turn every status into a countdown."""
+    for text in ("Deals 4 damage at the end of your turn.",
+                 "When this dies, you gain 1 Strength.",
+                 "Your attacks deal 25% less damage."):
+        enemy = {"status": [{"name": "Whatever", "amount": 3, "text": text}]}
+        assert combat._death_clock([enemy]) is None, text
