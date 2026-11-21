@@ -29,6 +29,40 @@ RUNS_FILE = "runs.jsonl"
 MILESTONE_FLOORS = (17, 33, 50)
 
 
+
+def wins_from_profile(payload: Any, character: Optional[str]) -> Optional[int]:
+    """Runs won by `character` per the game's own profile, or None.
+
+    Pulled out of RunRecorder._wins so `scripts/shadow_record.py` can read the
+    same counter the same way. The parsing rules below were expensive to learn
+    and must not be reimplemented in a second place:
+
+    * The field is `total_wins`, on each entry of `characters` and again at the
+      top level. `times_won` is a DIFFERENT field, on `card_stats`, counting
+      runs won with that card in the deck -- it moves by about thirty per
+      victory, and an earlier version summing it was reading card statistics.
+    * The character's own row is preferred over the top-level total, so a win
+      with another character cannot be credited here.
+    * The counter includes runs played by hand, so only the delta across a
+      single run means anything.
+    """
+    if not isinstance(payload, dict):
+        return None
+
+    def as_count(value):
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    # "The Silent" in game state, "SILENT" in the profile.
+    want = (character or "").replace("The ", "").strip().upper()
+    for entry in payload.get("characters") or []:
+        if isinstance(entry, dict) and str(entry.get("id", "")).upper() == want:
+            count = as_count(entry.get("total_wins"))
+            if count is not None:
+                return count
+
+    return as_count(payload.get("total_wins"))
+
+
 class RunRecorder:
     # Dying happens inside a fight, so these are the only screens a run can
     # end on by death. Everything else means the player walked away alive.
@@ -210,21 +244,7 @@ class RunRecorder:
             payload = self.profile_reader()
         except Exception:
             return None
-        if not isinstance(payload, dict):
-            return None
-
-        def as_count(value):
-            return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-        # "The Silent" in game state, "SILENT" in the profile.
-        want = (self.character or "").replace("The ", "").strip().upper()
-        for entry in payload.get("characters") or []:
-            if isinstance(entry, dict) and str(entry.get("id", "")).upper() == want:
-                count = as_count(entry.get("total_wins"))
-                if count is not None:
-                    return count
-
-        return as_count(payload.get("total_wins"))
+        return wins_from_profile(payload, self.character)
 
     def note_event(self, event: str) -> None:
         if event in ("stuck_detected", "cycle_detected", "stale_action_detected"):

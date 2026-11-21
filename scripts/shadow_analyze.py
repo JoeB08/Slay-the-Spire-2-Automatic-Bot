@@ -49,8 +49,29 @@ STYLISTIC = "stylistic:leftover-play-vs-hold"
 
 
 def _load(path: Path) -> list[dict]:
+    """The decision records, newest capture format or old.
+
+    A capture may end with a `run_summary` record (outcome, floor, whether the
+    game's own counter confirmed a win). It carries no `raw` state and is not a
+    decision, so it is filtered out here rather than being fed to the
+    reconstruction, which would read it as a screen it has never seen.
+    `run_outcome()` returns it for callers that want it."""
     with log_io.open_log(path) as fh:
-        return [json.loads(l) for l in fh if l.strip()]
+        recs = [json.loads(l) for l in fh if l.strip()]
+    return [r for r in recs if not r.get("kind")]
+
+
+def run_outcome(path: Path) -> dict | None:
+    """The capture's `run_summary` record, or None for a capture made before
+    summaries were written."""
+    with log_io.open_log(path) as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            rec = json.loads(line)
+            if rec.get("kind") == "run_summary":
+                return rec
+    return None
 
 
 def _raw(rec: dict) -> dict:
