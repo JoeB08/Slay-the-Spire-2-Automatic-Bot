@@ -259,12 +259,20 @@ WEAK_DAMAGE_REDUCTION = 0.25
 # With the countdown this low, escaping outranks even a Block we need: if the
 # clock runs out we die regardless of how much Block is up.
 DEATH_CLOCK_LAST_CHANCE = 1
-# The escape is a finite, degrading resource: its cost grows by 1 each play,
-# and the hand is discarded at end of turn, so an escape "saved" is an escape
-# returned to the deck. With none left in the draw or discard pile there is
-# nothing to draw, so the last one is spent at this much slack rather than
-# held for a turn that may arrive without it.
-DEATH_CLOCK_LAST_ESCAPE_SLACK = 2
+# Holding an escape does not save it. The hand is discarded at end of turn,
+# so a held escape lands in the discard pile exactly as a played one does --
+# only without the turn it would have bought. It is recoverable from there,
+# but only on a reshuffle, and both logged deaths were lost waiting for one:
+# clock at 1, no escape in hand, and 4 and 5 escapes stranded in the discard
+# pile with one or two in the draw pile (logs/run_20261120_055822.jsonl and
+# logs/run_20261121_012412.jsonl). Drawing an escape when it is needed is a
+# bet; the clock is the only place the resource keeps. So bank the clock
+# while there is a card to bank it with, rather than holding for a turn that
+# may arrive without one.
+DEATH_CLOCK_BANK_AT = 2
+# And with none left in either pile there is no refill to wait for, so the
+# last escape is banked a turn earlier than the rest.
+DEATH_CLOCK_LAST_ESCAPE_BANK_AT = 3
 # While the clock has slack the escape only displaces a weak play. Roughly a
 # basic Strike: anything hitting harder, or any Power, is the better use of
 # the energy because the fight still has to be won, not merely survived.
@@ -2739,11 +2747,21 @@ def _step_death_clock(
             can_still_block = (not must_block) or energy_after >= cheapest_block
             last_chance = clock_turns <= DEATH_CLOCK_LAST_CHANCE
 
-            # With no replacement in either pile, "wait and see" ends the
-            # fight: the card is discarded at end of turn and may not come
-            # back before the clock does. One turn of slack is not enough to
-            # risk it on a shuffle.
-            must_not_waste = last_escape and clock_turns <= DEATH_CLOCK_LAST_ESCAPE_SLACK
+            # Bank the clock. Holding the escape does not keep it -- it goes
+            # to the discard pile at end of turn either way -- so "save it for
+            # when the clock is lower" trades a turn that is certain for a
+            # draw that is not. What is left in the piles decides only how
+            # early to start: with no refill to wait for, the last escape is
+            # banked a turn sooner.
+            #
+            # This is why the count is read rather than the clock alone. The
+            # earlier version played the last escape and held every other one,
+            # which is what stranded 4 and 5 of them in the discard pile on
+            # the two turns that killed the run.
+            bank_at = (
+                DEATH_CLOCK_LAST_ESCAPE_BANK_AT if last_escape else DEATH_CLOCK_BANK_AT
+            )
+            must_not_waste = clock_turns <= bank_at
 
             if (worth_displacing and can_still_block) or last_chance or must_not_waste:
                 fields = {"card_index": cheapest["index"]}

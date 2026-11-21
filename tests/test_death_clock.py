@@ -299,14 +299,33 @@ def test_an_escape_in_the_discard_pile_still_counts():
     assert played is not None and played["name"] != "Frantic Escape"
 
 
-def test_a_strong_attack_still_wins_while_escapes_remain():
-    """The mirror of the test above: same strong attack, same low clock, but a
-    replacement escape in the draw pile -- so the fight is still worth racing
-    and the last-escape rule must NOT fire."""
+def test_the_clock_is_banked_even_with_escapes_left_in_the_deck():
+    """This reverses an earlier rule. A strong attack used to win here, on the
+    reasoning that a replacement escape in the draw pile kept the clock's
+    slack intact. It does not: the escape in hand goes to the discard pile at
+    end of turn whether it is played or not, so holding it trades a turn that
+    is certain for a draw that is not.
+
+    Both logged deaths ended exactly that way -- clock at 1, no escape in
+    hand, 4 and 5 of them stranded in the discard pile against one or two in
+    the draw pile. Paired with the clock-3 test above, which still plays the
+    attack: 2 is where banking starts, not where the deck runs dry."""
     gs = _state_with_piles(2, hand=(ESCAPE, BIG_HIT, SOOT), draw=(ESCAPE, STRIKE))
     action, fields = combat._decide(gs)
     played = next((c for c in gs.hand if c["index"] == fields.get("card_index")), None)
-    assert played is not None and played["name"] == "Murder+"
+    assert action == "play_card"
+    assert played is not None and played["name"] == "Frantic Escape"
+
+
+def test_the_last_escape_is_banked_a_turn_earlier():
+    """With nothing in either pile there is no reshuffle to wait for, so the
+    last escape starts banking one turn sooner than the rest: played at 3,
+    where an escape with replacements behind it is not."""
+    gs = _state_with_piles(3, hand=(ESCAPE, BIG_HIT, SOOT), draw=(STRIKE,), discard=(STRIKE,))
+    action, fields = combat._decide(gs)
+    played = next((c for c in gs.hand if c["index"] == fields.get("card_index")), None)
+    assert action == "play_card"
+    assert played is not None and played["name"] == "Frantic Escape"
 
 
 def test_the_last_escape_is_held_while_the_clock_has_real_slack():
