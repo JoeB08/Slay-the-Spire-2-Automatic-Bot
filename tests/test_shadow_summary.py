@@ -97,3 +97,12 @@ def test_cleared_final_boss_means_the_last_floor_reached():
 
 def test_the_summary_is_marked_so_the_analyser_skips_it():
     assert _summary(SILENT_3)["kind"] == "run_summary"
+
+
+def test_a_victory_keeps_the_hp_it_finished_on():
+    """The menu carries no HP. Treating it as a live state overwrote the last
+    real reading with None and put final_hp 0 on a confirmed victory, which
+    reads exactly like a death."""
+    s = _summary(SILENT_4, last_live_screen="event", last_live_hp=34)
+    assert s["outcome"] == "victory"
+    assert s["final_hp"] == 34

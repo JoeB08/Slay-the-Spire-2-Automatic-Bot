@@ -204,7 +204,11 @@ def main() -> None:
                 # the end compares like with like.
                 wins_at_start = wins_from_profile(_poll_profile(), character)
                 print(f"[shadow] {character}: wins before this run = {wins_at_start}")
-            if gs.state_type != "game_over":
+            # The live recorder's guard, and for the same reason: `menu` carries
+            # no floor or HP, so treating it as a live state overwrites the last
+            # real reading with None. That put final_hp 0 on a confirmed victory
+            # the first time this ran -- a win that read like a death.
+            if gs.state_type not in ("menu", "game_over") and (gs.floor or 0) > 0:
                 max_act = max(max_act, gs.act or 0)
                 max_floor = max(max_floor, gs.floor or 0)
                 last_live_screen = gs.state_type
