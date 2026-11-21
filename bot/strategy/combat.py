@@ -2761,7 +2761,22 @@ def _step_death_clock(
             bank_at = (
                 DEATH_CLOCK_LAST_ESCAPE_BANK_AT if last_escape else DEATH_CLOCK_BANK_AT
             )
-            must_not_waste = clock_turns <= bank_at
+            # Damage gets a say, which it did not before. From the human win
+            # on 2026-11-21: at clock 2 the player held the escape and took a
+            # 46 HP boss down to 7, because the clock already granted the turn
+            # in which lethal was near-certain. Their reasoning, in their
+            # words: "I knew that I would almost guaranteed have lethal next
+            # turn and didn't have to worry about it." The clock is a count of
+            # turns, so an escape is only needed when the fight cannot be
+            # finished inside the turns already granted.
+            #
+            # `ctx.turns_left` is optimistic -- it sums the whole hand's damage
+            # without checking the energy exists to play it -- and being wrong
+            # in this direction is fatal rather than merely slow. So it only
+            # ever suppresses banking; at clock 1 `last_chance` still fires
+            # regardless, and the escape is never skipped on the final turn.
+            can_finish_in_time = ctx.turns_left <= clock_turns
+            must_not_waste = clock_turns <= bank_at and not can_finish_in_time
 
             if (worth_displacing and can_still_block) or last_chance or must_not_waste:
                 fields = {"card_index": cheapest["index"]}

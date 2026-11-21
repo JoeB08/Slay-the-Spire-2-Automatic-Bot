@@ -335,3 +335,55 @@ def test_the_last_escape_is_held_while_the_clock_has_real_slack():
     action, fields = combat._decide(gs)
     played = next((c for c in gs.hand if c["index"] == fields.get("card_index")), None)
     assert played is not None and played["name"] == "Murder+"
+
+
+# --- racing the clock instead of banking it -----------------------------------
+#
+# From the human win of 2026-11-21 (logs/shadow_matriarch_hunt.jsonl): at clock
+# 2 the player held Frantic Escape and attacked The Insatiable from 46 down to
+# 7, because a clock of 2 already granted the turn in which lethal was
+# near-certain. Banking a turn you do not need costs the tempo that wins the
+# race, so damage now gets a say -- but only ever to suppress banking, never on
+# the final turn.
+
+def _nearly_dead(gs, hp):
+    gs.raw["battle"]["enemies"][0]["hp"] = hp
+    return gs
+
+
+def test_the_clock_is_raced_when_the_fight_ends_inside_it():
+    """Clock 2 and a boss that needs MORE than one turn but fewer than two.
+
+    30 HP, not 18: at 18 the estimate clamps to 1.0 turn, which is lethal this
+    turn and so cannot tell `turns_left <= clock_turns` from
+    `<= clock_turns - 1`. A mutation check caught exactly that. 30 HP gives
+    1.5 turns -- the real shape of the human's position, needing the turn the
+    clock already grants rather than being lethal right now."""
+    gs = _nearly_dead(
+        _state_with_piles(2, hand=(ESCAPE, BIG_HIT, SOOT), draw=(ESCAPE,)), 30)
+    action, fields = combat._decide(gs)
+    played = next((c for c in gs.hand if c["index"] == fields.get("card_index")), None)
+    assert action == "play_card"
+    assert played is not None and played["name"] == "Murder+"
+
+
+def test_a_fight_that_outlasts_the_clock_is_still_banked():
+    """The mirror: same clock, same hand, a boss far out of reach. Racing it
+    loses, so the turn is banked -- which is the run-73 death."""
+    gs = _state_with_piles(2, hand=(ESCAPE, BIG_HIT, SOOT), draw=(ESCAPE,))
+    action, fields = combat._decide(gs)
+    played = next((c for c in gs.hand if c["index"] == fields.get("card_index")), None)
+    assert action == "play_card"
+    assert played is not None and played["name"] == "Frantic Escape"
+
+
+def test_the_final_turn_escapes_even_with_the_kill_in_reach():
+    """At clock 1 the escape is never skipped. Being wrong about reach here
+    kills outright, and `last_chance` must outrank any damage estimate --
+    which is optimistic, because it ignores the energy to play the hand."""
+    gs = _nearly_dead(
+        _state_with_piles(1, hand=(ESCAPE, BIG_HIT, SOOT), draw=(ESCAPE,)), 18)
+    action, fields = combat._decide(gs)
+    played = next((c for c in gs.hand if c["index"] == fields.get("card_index")), None)
+    assert action == "play_card"
+    assert played is not None and played["name"] == "Frantic Escape"
