@@ -198,8 +198,8 @@ def main() -> None:
             deck_memory.remember(gs)
 
             # --- outcome tracking (runs on every poll, not just decisions) ---
-            if character is None and gs.character:
-                character = gs.character
+            if character is None and gs.player.get("character"):
+                character = gs.player.get("character")
                 # Read the counter once the character is known, so the delta at
                 # the end compares like with like.
                 wins_at_start = wins_from_profile(_poll_profile(), character)
@@ -274,6 +274,12 @@ def main() -> None:
     except KeyboardInterrupt:
         print(f"\n[shadow] stopped. {recorded} decision points recorded to {out}")
     finally:
+        if character is None and recorded == 0:
+            # Nothing was ever observed -- no character, no decisions. There is
+            # no run to describe, and writing "ended" here would put a verdict
+            # on a recording that never started.
+            print("[shadow] nothing recorded; no run summary written.")
+            return
         summary = _run_summary(
             character, wins_at_start, max_act, max_floor,
             last_live_screen, last_live_hp, cleared_boss_floor, recorded,

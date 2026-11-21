@@ -63,15 +63,22 @@ def _load(path: Path) -> list[dict]:
 
 def run_outcome(path: Path) -> dict | None:
     """The capture's `run_summary` record, or None for a capture made before
-    summaries were written."""
+    summaries were written.
+
+    The *last* one, not the first. A recorder that crashes or is stopped and
+    restarted against the same `--out` file leaves an earlier summary in place,
+    and returning the first would report that stale verdict -- which is exactly
+    what happened on 2026-11-21: a crashed start left "ended, floor 0" at the
+    head of a capture that had not begun yet."""
+    found = None
     with log_io.open_log(path) as fh:
         for line in fh:
             if not line.strip():
                 continue
             rec = json.loads(line)
             if rec.get("kind") == "run_summary":
-                return rec
-    return None
+                found = rec
+    return found
 
 
 def _raw(rec: dict) -> dict:
