@@ -618,3 +618,109 @@ Full write-ups are in the Done sections above and in git history.
   (14 Block, and a 20-damage attack) and each behaviour is now pinned from
   both sides. **Lesson: a new test that passes immediately has not been shown
   to test anything — break the code and watch it fail.**
+
+---
+
+## The death clock, reversed — and what human-played captures showed (2026-11-21/25)
+
+> **Superseding the entry above.** `DEATH_CLOCK_LAST_ESCAPE_SLACK = 2` — "play
+> the *last* escape at 2 turns, keep the old patience while spares remain" — is
+> **wrong and has been replaced**. It is left above rather than deleted because
+> the reasoning for it was sound and the thing that broke it is worth seeing.
+
+**Evidence A — holding an escape does not save it.** The hand is discarded at
+end of turn, so a held escape reaches the discard pile exactly as a played one
+does, minus the turn it would have bought. It comes back only on a reshuffle,
+and *every* logged death to this boss was lost waiting for one: clock at 1, no
+escape in hand, and 4, 4 and 5 of them stranded in the discard pile against one
+or two in the draw pile. The patience rule was what stranded them.
+
+So the clock, not the deck, is where the resource keeps:
+
+- `DEATH_CLOCK_BANK_AT = 2` — bank the clock at 2 turns regardless of what
+  remains in the piles.
+- `DEATH_CLOCK_LAST_ESCAPE_BANK_AT = 3` — with no refill to wait for, the last
+  escape banks a turn earlier.
+- The pile count still does real work, but inverted: it now decides *how early*
+  to start banking rather than *whether* to bank at all.
+
+**Then damage got a say, from a human win.** A recorded human run beat this
+boss while holding the escape at clock 2 and attacking it from 46 HP to 7,
+because a clock of 2 already granted the turn in which lethal was near-certain.
+The clock is a *count of turns*, so an escape is only needed when the fight
+cannot be finished inside the turns already granted:
+
+```python
+can_finish_in_time = ctx.turns_left <= clock_turns
+must_not_waste = clock_turns <= bank_at and not can_finish_in_time
+```
+
+`ctx.turns_left` (expected turns to kill) already existed. It is optimistic —
+it sums the whole hand's damage without checking the energy exists to play it —
+and being wrong in that direction kills outright rather than merely costing
+tempo, so it **only ever suppresses banking**. At clock 1 the escape still
+plays unconditionally. Checked against both real positions: the human's needed
+~1.2 turns against a clock of 2 and races; the logged death needed ~8 against
+the same clock and still banks.
+
+**Considered, built, measured, reverted.** "No escape in hand, so dig for one
+with a draw card." Across 126 logged decisions with this status visible the
+case never arose once — 16 were at clock 1 with no escape in hand, and not one
+of those had both a safe draw card in hand *and* an escape in the draw pile.
+Neither fatal turn held a draw card at all. Do not re-add without new evidence.
+
+### Comparing against human play
+
+Captures of human-played runs record the whole API payload per decision, so any
+capture replays against any later build by feeding the stored state back through
+`decide()`. Two method notes that cost real time to learn:
+
+- **Isolate the potion step when comparing card choice.** It re-fires on every
+  snapshot a potion stays unspent, which inflated one disagreement into dozens
+  and made one boss read as 2% agreement when the true figure is 58%.
+- **A screen type is not a node type.** A map comparison that reads the screen
+  the human landed on against the node type the bot picked counts
+  `Unknown`-node-versus-`event`-screen as a disagreement. It resolved to the
+  same thing 6 times out of 6, which is most of why routing first appeared to
+  be a problem.
+
+### Two diagnoses retracted
+
+Both were in this file or the working notes, and neither survived measurement.
+
+- **"The lead is deck quality per act."** Decks at the act 1 boss are
+  statistically indistinguishable between runs that beat it and runs that die
+  to it — size 20.95 vs 21.40, upgrades 2.44 vs 2.64, basic fraction 0.41 vs
+  0.42, every p > 0.4 (n=41 vs 25). Measured by those three properties only, so
+  it rules out "too thin or unupgraded", not "archetype never matters".
+- **"HP on arrival is the lever, so fix routing and rest."** HP on arrival does
+  separate survivors from deaths (median 61 vs 50, Mann-Whitney p = 0.020 over
+  72 encounters) and that was read as a routing failure. On a human winning run
+  the bot would have taken **18 of 19 map nodes identically**, the single
+  difference being between two Treasure nodes. Given the same position the bot
+  routes like a player who wins, so the HP gap is most likely a *symptom* of
+  losing HP in fights rather than a cause to fix in routing.
+
+### A caution worth more than either fix
+
+The largest single divergence from human play is that the bot **plays on where
+the human stops** — 55 cases against 19 the other way. It looks like a flaw and
+it is not: 32 of the 55 are leftover Shivs, **no enemy in any of the 32 had
+Thorns or any on-hit punishment**, and a held Shiv is lost at end of turn
+anyway. The bot is right there; the human left roughly 128 damage unplayed.
+
+**A human doing something differently is not evidence the bot is wrong.** Check
+for the mechanism that would make it right before changing anything.
+
+### Where the project actually stands
+
+Act 1 completion, as a share of runs attempted: **19% → 56%** (6/31 on the
+first day of logging, 28/50 in the most recent set; Fisher p = 0.0013, 356 runs
+logged in total). The share of runs reaching the act 1 boss went 35% → 80%, and
+reaching the act 2 boss 0% → 24%.
+
+What has **not** improved is boss conversion: 55% → 70% at the act 1 boss,
+p = 0.47, which is noise. The gains are in arriving alive, not in winning the
+fight. One boss carries almost all of the act 1 shortfall — 31% survived
+against 75% for every other act 1 boss, Fisher p = 0.0023 over 72 encounters —
+and that is the only act 1 finding that passes a significance test.
