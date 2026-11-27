@@ -86,6 +86,7 @@ API_DOWN_POLLS = 4
 # relaunch (Steam takes about two), so this can stand on its own.
 API_DOWN_HARD_POLLS = 6
 MAX_RESTARTS = 10         # consecutive failures before giving up for the night
+RESTART_ATTEMPTS = 2      # a cold Steam start can outlast one wait; see start_with_retry
 SETTLE_SECONDS = 150
 DEAD_END_POLLS = 2        # a main menu with no way into a run, twice running
 
@@ -275,12 +276,39 @@ def start_bot() -> bool:
     return bot_running()
 
 
+def start_with_retry(where: str) -> bool:
+    """`start_bot()`, retried once before admitting failure.
+
+    From the 2026-11-21 set: 4 of its 10 recovery events logged "restart
+    FAILED" and then succeeded on the supervisor's next pass 60-80 seconds
+    later -- once straight after a cooling break. The first attempt times out
+    waiting for the mod API because a cold Steam start can take longer than
+    the wait; by the second attempt the game is already coming up.
+
+    Retrying here turns a logged failure plus a wasted poll cycle into an
+    ordinary start, and keeps the `restarts` counter -- which abandons the
+    night at MAX_RESTARTS -- for real trouble rather than slow launches. The
+    game is closed between attempts because a game that launched without ever
+    answering the API is exactly what needs relaunching.
+    """
+    for attempt in range(1, RESTART_ATTEMPTS + 1):
+        if start_bot():
+            if attempt > 1:
+                say("%s: came up on attempt %d" % (where, attempt))
+            return True
+        if attempt < RESTART_ATTEMPTS:
+            say("%s: attempt %d did not come up, retrying" % (where, attempt))
+            close_game()
+            time.sleep(5)
+    return False
+
+
 def recover(reason: str, attempt: int) -> bool:
     say("RECOVERING (%d): %s" % (attempt, reason))
     stop_bot()
     close_game()
     time.sleep(5)
-    ok = start_bot()
+    ok = start_with_retry("recover")
     say("restart %s" % ("succeeded" if ok else "FAILED"))
     return ok
 
@@ -393,7 +421,7 @@ def main() -> int:
                     return 0
                 time.sleep(20)
             boundary += args.set_size
-            if start_bot():
+            if start_with_retry("after the break"):
                 say("back up; next break at %d runs" % boundary)
                 restarts = 0
             else:

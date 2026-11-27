@@ -724,3 +724,28 @@ p = 0.47, which is noise. The gains are in arriving alive, not in winning the
 fight. One boss carries almost all of the act 1 shortfall — 31% survived
 against 75% for every other act 1 boss, Fisher p = 0.0023 over 72 encounters —
 and that is the only act 1 finding that passes a significance test.
+
+---
+
+## A slow launch is not a failed launch (2026-11-27)
+
+**Evidence B — 4 of 10 recovery events in one unattended set.** Each printed
+`restart FAILED` and then succeeded on the supervisor's next pass 60-80 seconds
+later, one of them immediately after a cooling break. Nothing was broken: a
+cold Steam start can outlast a single wait for the mod API, so the first
+attempt times out while the game is still coming up.
+
+Two costs. A wasted poll cycle each time, and — worse — it spent the `restarts`
+counter that abandons the night at `MAX_RESTARTS`. That counter has to mean
+"this is broken", not "Steam was slow".
+
+`start_with_retry()` now wraps `start_bot()` with `RESTART_ATTEMPTS = 2`, used
+by both `recover()` and the post-break resume. The game is closed between
+attempts, because a game that launched and never answered the API is exactly
+what needs relaunching. A launch that genuinely never comes up still returns
+False promptly, so the outer loop can still give up.
+
+Pinned from both sides, and mutation-checked: removing the retry, dropping the
+close between attempts, never reporting failure, and ignoring the result each
+fail the test that owns that behaviour. The "never comes up" direction matters
+most — a retry that papered over a dead game would ground the bot silently.
