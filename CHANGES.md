@@ -749,3 +749,43 @@ Pinned from both sides, and mutation-checked: removing the retry, dropping the
 close between attempts, never reporting failure, and ignoring the result each
 fail the test that owns that behaviour. The "never comes up" direction matters
 most — a retry that papered over a dead game would ground the bot silently.
+
+---
+
+## The map comparison was measuring the wrong thing (2026-11-30)
+
+**Evidence A.** `shadow_analyze.py` compared the *screen the human landed on*
+against the *node type the bot picked*. Those are different vocabularies: an
+`Unknown` node resolves to an `event` screen — 6 times out of 6 in the capture
+checked — so every one of those counted as a disagreement.
+
+It reported **53%** map agreement where comparing nodes properly gives
+**100%** on the same capture. That wrong number was most of the reason routing
+looked like a weakness of this bot, and it came within one step of being
+written up as a finding. It is also what retired the "fix the routing"
+diagnosis recorded further up this file.
+
+The map payload carries `current_position`, so the node actually taken is
+readable from the next map record rather than inferred from what the screen
+turned into. Three things that each produce a *confident wrong answer* rather
+than a missing one if neglected:
+
+- **The lookahead has to be unbounded.** A whole fight sits between two map
+  screens, so the 8-record span used elsewhere left 27 of 39 map decisions
+  unreadable.
+- **It must stop at an act boundary.** A new act's `current_position` is its
+  entry node, nowhere the player chose to go. Reading across it reported the
+  entry node as the human's pick.
+- **It must stop at a run boundary.** A capture holds every run played while
+  the recorder was up; the 2026-11-21 one holds an abandoned floor-7 run before
+  the win.
+
+A position matching nothing on offer now comes back unclear rather than being
+read off the position itself. 29 of 48 map decisions are unclear, which is
+honest: unreadable, not guessed.
+
+**And a test that proved nothing until a mutation check caught it.** The
+act-boundary test used an entry node at coordinates matching none of the
+offered nodes, so the comparison came back unreadable whether or not the
+boundary was honoured. Rebuilt with the entry node colliding with a real
+option — which is realistic, since grids repeat.

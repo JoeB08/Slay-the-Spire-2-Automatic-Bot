@@ -186,18 +186,86 @@ def _card_reward(recs, i, rec, deck_points):
     return human, bot
 
 
+def _floor(rec: dict):
+    return (rec.get("state") or {}).get("floor")
+
+
+def _act(rec: dict):
+    return (rec.get("state") or {}).get("act")
+
+
+def _starts_new_map(prev: dict, cur: dict) -> bool:
+    """A new act gets a new map, whose `current_position` is its *starting*
+    node, not anywhere the player chose to go. Comparing across that boundary
+    read the act's entry node as the human's pick -- which is where the
+    spurious "you: ancient" rows came from."""
+    pa, ca = _act(prev), _act(cur)
+    return pa is not None and ca is not None and ca != pa
+
+
+def _starts_new_run(prev: dict, cur: dict) -> bool:
+    """Did the run restart between these two records?
+
+    A capture spans every run played while the recorder was up -- the one made
+    on 2026-11-21 holds an abandoned floor-7 run followed by the win. The floor
+    resetting is the signal; a sharp drop rather than any drop, because act
+    transitions and the odd payload keep floor monotonic within a run.
+    """
+    pf, cf = _floor(prev), _floor(cur)
+    return pf is not None and cf is not None and cf < pf - 2
+
+
+def _next_map_this_run(recs: list[dict], i: int) -> dict | None:
+    """The next map record belonging to the same run, however far ahead.
+
+    Unbounded by design: a whole fight sits between two map screens, so the
+    8-record span used elsewhere misses most of them (it left 27 of 39 map
+    decisions unreadable). Unbounded is only safe because it stops at a run
+    boundary -- without that it would read the *next run's* position and call
+    it this run's choice.
+    """
+    for j in range(i + 1, len(recs)):
+        if _starts_new_run(recs[j - 1], recs[j]) or _starts_new_map(recs[j - 1], recs[j]):
+            return None
+        if _screen(recs[j]) == "map":
+            return recs[j]
+    return None
+
+
 def _norm(x):
     return (x or "").replace("_", "").lower() or None
 
 
 def _map(recs, i, rec):
-    human = _norm(next(
-        (s for s in (_screen(r) for r in recs[i + 1: i + 6]) if s and s != "map"), None
-    ))
-    opts = (rec.get("options") or {}).get("next_options") or []
+    """Which map node was taken, the human's against the bot's.
+
+    The earlier version compared the *screen the human landed on* against the
+    *node type the bot picked*, which are different vocabularies. An `Unknown`
+    node resolves to an `event` screen -- 6 times out of 6 in the capture
+    checked -- so every one of those read as a disagreement. That alone put
+    map agreement at 53% where comparing nodes properly gives 95%, and it is
+    most of the reason routing looked like a problem with this bot.
+
+    The map payload carries `current_position`, so the node the human actually
+    moved to is readable from the next map record rather than inferred from
+    what the screen turned into.
+    """
+    opts = ((rec.get("raw") or {}).get("map") or {}).get("next_options") or []
+    if not opts:
+        opts = (rec.get("options") or {}).get("next_options") or []
     bidx = (rec.get("bot_fields") or {}).get("index")
-    bot = _norm(next((o.get("type") for o in opts if o.get("index") == bidx), None))
-    return human, bot
+    bot_node = next((o for o in opts if o.get("index") == bidx), None)
+
+    nxt = _next_map_this_run(recs, i)
+    pos = ((nxt.get("raw") or {}).get("map") or {}).get("current_position") if nxt else None
+    human_node = None
+    if pos is not None:
+        human_node = next(
+            (o for o in opts
+             if o.get("col") == pos.get("col") and o.get("row") == pos.get("row")),
+            None,
+        )
+    return _norm(human_node.get("type") if human_node else None),            _norm(bot_node.get("type") if bot_node else None)
 
 
 def _hand_select(recs, i, rec):
