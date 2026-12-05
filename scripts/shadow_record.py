@@ -111,6 +111,87 @@ def _poll_profile() -> dict | None:
         return None
 
 
+class RunTracker:
+    """Per-run outcome state.
+
+    One summary per *session* described only whichever run happened to be last.
+    A capture spans every run played while the recorder is up -- the 2026-11-21
+    one holds an abandoned floor-7 run and then a win to floor 50 -- so the
+    abandoned run had no recorded outcome at all and the analysis had to
+    re-derive run boundaries from floor resets by hand, twice.
+
+    `live` is what distinguishes "no run yet" from "a run is under way": a
+    session that only ever saw the menu has nothing to describe, and writing
+    "ended" for it puts a verdict on a recording that never started.
+    """
+
+    def __init__(self, wins_before=None):
+        self.wins_before = wins_before
+        self.character = None
+        self.max_act = 0
+        self.max_floor = 0
+        self.last_live_screen = None
+        self.last_live_hp = None
+        self.last_combat = None
+        self.cleared_boss_floor = None
+        self.live = False
+        self.decisions = 0
+
+    def observe(self, gs) -> None:
+        if self.character is None and gs.player.get("character"):
+            self.character = gs.player.get("character")
+        # The live recorder's guard, and for the same reason: `menu` carries no
+        # floor or HP, so treating it as a live state overwrites the last real
+        # reading with None. That put final_hp 0 on a confirmed victory the
+        # first time this ran -- a win that read like a death.
+        if gs.state_type not in ("menu", "game_over") and (gs.floor or 0) > 0:
+            self.live = True
+            self.max_act = max(self.max_act, gs.act or 0)
+            self.max_floor = max(self.max_floor, gs.floor or 0)
+            self.last_live_screen = gs.state_type
+            self.last_live_hp = gs.hp
+        # A rewards screen on the floor of the boss just fought is proof the
+        # boss died rather than the player. Entering any new fight clears it,
+        # so only the most recent boss can count.
+        if gs.is_combat:
+            self.cleared_boss_floor = None
+            self.last_combat = {"state_type": gs.state_type, "floor": gs.floor}
+        elif (gs.state_type == "rewards" and self.last_combat
+                and self.last_combat.get("state_type") == "boss"
+                and self.last_combat.get("floor") == gs.floor):
+            self.cleared_boss_floor = gs.floor
+
+    def restarted(self, gs) -> bool:
+        """Has a *new* run begun without the menu in between?
+
+        The floor resetting is the signal. A sharp drop rather than any drop,
+        because act transitions and the odd payload keep floor monotonic within
+        a run.
+        """
+        # No `self.live` term: before a run is live `max_floor` is 0, so the
+        # comparison below is against -2 and can never be true. A mutation
+        # check showed the guard made no difference, which is the honest
+        # reason to leave it out rather than keep it for reassurance.
+        return (gs.floor or 0) > 0 and (gs.floor or 0) < self.max_floor - 2
+
+    def successor(self, summary: dict) -> "RunTracker":
+        """The tracker for the next run, baselined on this one's result.
+
+        Carrying `wins_after` forward is what makes the next run's delta
+        meaningful without a second profile read. This is a method rather than
+        a line in the recording loop because a mutation check found that line
+        untested -- it sat in a closure no test could reach.
+        """
+        return RunTracker(wins_before=summary.get("wins_after"))
+
+    def summary(self) -> dict:
+        return _run_summary(
+            self.character, self.wins_before, self.max_act, self.max_floor,
+            self.last_live_screen, self.last_live_hp, self.cleared_boss_floor,
+            self.decisions,
+        )
+
+
 # `kind` marks this apart from the decision records. shadow_analyze.py skips
 # any record carrying it, so older captures (which have no summary) and newer
 # ones both read correctly.
@@ -178,12 +259,34 @@ def main() -> None:
     # cleared, rewards taken, event reached, then hp 0 either way). Inference
     # can separate a death from a non-death; it cannot separate a win from
     # dying at the last step, so it is not allowed to try.
-    character = None
-    wins_at_start = None
-    max_act = max_floor = 0
-    last_live_screen = last_live_hp = None
-    last_combat = None
-    cleared_boss_floor = None
+    run = RunTracker()
+    runs_written = 0
+
+    def finish_run(why: str) -> None:
+        """Write the run's summary and start a fresh tracker.
+
+        The win counter only moves once the run closes out to the MENU -- it
+        still read 3 while a player sat on a floor-50 event having already
+        cleared the boss, and became 4 at the menu. So this is called on the
+        menu, where the profile is current, and the next run inherits that
+        reading as its baseline rather than costing another profile read.
+        """
+        nonlocal run, runs_written
+        if not run.live:
+            return
+        summary = run.summary()
+        summary["ended_by"] = why
+        with open(out, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(summary, default=str) + chr(10))
+        runs_written += 1
+        print(f"[shadow] run {runs_written}: {summary['outcome']} "
+              f"({summary['outcome_source']}), floor {summary['floor_reached']}, "
+              f"cleared_final_boss={summary['cleared_final_boss']}")
+        if summary["outcome"] == "ended":
+            print("[shadow] 'ended' means the fighting was survived but the "
+                  "game's own counter did not confirm a win -- not a loss, "
+                  "just unconfirmed. Stop the recorder AFTER the menu.")
+        run = run.successor(summary)
 
     try:
         while True:
@@ -198,31 +301,20 @@ def main() -> None:
             deck_memory.remember(gs)
 
             # --- outcome tracking (runs on every poll, not just decisions) ---
-            if character is None and gs.player.get("character"):
-                character = gs.player.get("character")
-                # Read the counter once the character is known, so the delta at
-                # the end compares like with like.
-                wins_at_start = wins_from_profile(_poll_profile(), character)
-                print(f"[shadow] {character}: wins before this run = {wins_at_start}")
-            # The live recorder's guard, and for the same reason: `menu` carries
-            # no floor or HP, so treating it as a live state overwrites the last
-            # real reading with None. That put final_hp 0 on a confirmed victory
-            # the first time this ran -- a win that read like a death.
-            if gs.state_type not in ("menu", "game_over") and (gs.floor or 0) > 0:
-                max_act = max(max_act, gs.act or 0)
-                max_floor = max(max_floor, gs.floor or 0)
-                last_live_screen = gs.state_type
-                last_live_hp = gs.hp
-            # A rewards screen on the floor of the boss just fought is proof
-            # the boss died rather than the player. Entering any new fight
-            # clears it, so only the most recent boss can count.
-            if gs.is_combat:
-                cleared_boss_floor = None
-                last_combat = {"state_type": gs.state_type, "floor": gs.floor}
-            elif (gs.state_type == "rewards" and last_combat
-                    and last_combat.get("state_type") == "boss"
-                    and last_combat.get("floor") == gs.floor):
-                cleared_boss_floor = gs.floor
+            if run.wins_before is None and gs.player.get("character"):
+                run.wins_before = wins_from_profile(
+                    _poll_profile(), gs.player.get("character"))
+                print(f"[shadow] {gs.player.get('character')}: "
+                      f"wins before this run = {run.wins_before}")
+            # The menu is where a finished run is summarised: the profile's win
+            # counter is current there and nowhere earlier.
+            if gs.state_type == "menu":
+                finish_run("menu")
+            elif run.restarted(gs):
+                # A new run begun without the menu in between. The counter
+                # cannot have moved for it, so this is a restart, not a win.
+                finish_run("restarted")
+            run.observe(gs)
 
             if gs.state_type in FAST_SCREENS:
                 delay = POLL_SECONDS
@@ -271,6 +363,7 @@ def main() -> None:
             with open(out, "a", encoding="utf-8") as f:
                 f.write(json.dumps(record, default=str) + "\n")
             recorded += 1
+            run.decisions += 1
             print(f"[shadow] {recorded:4d}  {gs.state_type:12} act{gs.act} f{gs.floor}  "
                   f"bot would: {action} {fields}")
 
@@ -278,25 +371,14 @@ def main() -> None:
     except KeyboardInterrupt:
         print(f"\n[shadow] stopped. {recorded} decision points recorded to {out}")
     finally:
-        if character is None and recorded == 0:
-            # Nothing was ever observed -- no character, no decisions. There is
-            # no run to describe, and writing "ended" here would put a verdict
-            # on a recording that never started.
+        # The run still in progress when the recorder was stopped. `live` is
+        # false for a session that only ever saw the menu, and writing "ended"
+        # for that would put a verdict on a recording that never started.
+        finish_run("stopped")
+        if runs_written == 0:
             print("[shadow] nothing recorded; no run summary written.")
-            return
-        summary = _run_summary(
-            character, wins_at_start, max_act, max_floor,
-            last_live_screen, last_live_hp, cleared_boss_floor, recorded,
-        )
-        with open(out, "a", encoding="utf-8") as f:
-            f.write(json.dumps(summary, default=str) + chr(10))
-        print(f"[shadow] outcome: {summary['outcome']} "
-              f"({summary['outcome_source']}), floor {summary['floor_reached']}, "
-              f"cleared_final_boss={summary['cleared_final_boss']}")
-        if summary["outcome"] == "ended":
-            print("[shadow] 'ended' means the fighting was survived but the "
-                  "game's own counter did not confirm a win -- not a loss, "
-                  "just unconfirmed. Stop the recorder AFTER the victory screen.")
+        else:
+            print(f"[shadow] {runs_written} run summary(ies) written to {out}")
 
 
 if __name__ == "__main__":

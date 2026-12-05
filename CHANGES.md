@@ -789,3 +789,42 @@ act-boundary test used an entry node at coordinates matching none of the
 offered nodes, so the comparison came back unreadable whether or not the
 boundary was honoured. Rebuilt with the entry node colliding with a real
 option — which is realistic, since grids repeat.
+
+---
+
+## One summary per run, and no reading across runs (2026-12-05)
+
+Two follow-ups on the capture tooling, both closing gaps left half-done.
+
+**Every reconstruction now stops at a run boundary.** Each one works out what
+the human did by looking *forward*, and a capture holds every run played while
+the recorder was up. The map comparison was guarded when it was rewritten;
+`_next_same`, `_next_other`, the combat hand-diff and the event scan were not.
+
+This is hardening, not a visible fix — the real capture gives identical figures
+before and after, because its boundary was harmless by luck: the dying run
+ended on an empty hand, so the hand-diff produced nothing. That is not a
+property to rely on. The tests are therefore the only demonstration, and each
+uses a boundary that is **not** benign, with a within-one-run twin: a guard
+that refused to look forward at all would make everything unclear and destroy
+the tool's coverage while looking like a success.
+
+**The recorder writes one summary per run, not one per session.** A capture
+holding an abandoned run and then a win described only the win, so the
+abandoned run had no recorded outcome and the analysis re-derived run
+boundaries from floor resets by hand, twice.
+
+A run is summarised **on the menu** and nowhere earlier, because that is the
+only place the profile's win counter is current — it still read 3 while the
+player sat on a floor-50 event having already cleared the boss, and became 4 at
+the menu. A floor reset without a menu in between is treated as a restart
+rather than a win, since the counter cannot have moved. Each run inherits the
+previous one's `wins_after` as its baseline, so a per-run delta costs no extra
+profile read.
+
+**Two mutations exposed weak work rather than weak tests.** One showed a
+`self.live` guard in the restart check made no difference at all — before a run
+is live `max_floor` is 0, so the comparison is against −2 and can never fire —
+so it was removed rather than kept for reassurance. The other showed the
+counter-inheritance line sat in a closure no test could reach; it is now a
+method on the tracker, and two tests pin it.
