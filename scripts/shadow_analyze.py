@@ -113,17 +113,32 @@ def _deck_seen(rec: dict) -> list[str] | None:
     return sorted(out)
 
 
+# Every one of these looks *forward* to work out what the human did, and a
+# capture holds every run played while the recorder was up -- the 2026-11-21
+# one holds an abandoned floor-7 run before the win. Reading across that
+# boundary attributes the next run's first screens to the end of the previous
+# run, which is a confident wrong answer rather than a missing one.
+#
+# `_map` was fixed when the map comparison was rewritten, and the boundary in
+# that capture turned out to be harmless by luck -- the dying run ended on an
+# empty hand, so the combat hand-diff produced nothing. That is not a property
+# to rely on, so the rest are guarded here too.
+
 def _next_same(recs: list[dict], i: int, screen: str, span: int = 8) -> dict | None:
-    for r in recs[i + 1: i + 1 + span]:
-        if _screen(r) == screen:
-            return r
+    for j in range(i + 1, min(len(recs), i + 1 + span)):
+        if _crosses_boundary(recs[j - 1], recs[j]):
+            return None
+        if _screen(recs[j]) == screen:
+            return recs[j]
     return None
 
 
 def _next_other(recs: list[dict], i: int, screen: str, span: int = 14) -> dict | None:
-    for r in recs[i + 1: i + 1 + span]:
-        if _screen(r) != screen:
-            return r
+    for j in range(i + 1, min(len(recs), i + 1 + span)):
+        if _crosses_boundary(recs[j - 1], recs[j]):
+            return None
+        if _screen(recs[j]) != screen:
+            return recs[j]
     return None
 
 
@@ -157,6 +172,8 @@ def _enemy_is_attacking(rec: dict) -> bool:
 
 def _combat(recs, i, rec):
     nxt = recs[i + 1] if i + 1 < len(recs) else None
+    if nxt is not None and _crosses_boundary(rec, nxt):
+        nxt = None
     bot = rec.get("bot_action")
     if bot == "play_card":
         idx = (rec.get("bot_fields") or {}).get("card_index")
@@ -215,6 +232,11 @@ def _starts_new_run(prev: dict, cur: dict) -> bool:
     return pf is not None and cf is not None and cf < pf - 2
 
 
+def _crosses_boundary(prev: dict, cur: dict) -> bool:
+    """A new run, or a new act's fresh map. See `_next_same`."""
+    return _starts_new_run(prev, cur) or _starts_new_map(prev, cur)
+
+
 def _next_map_this_run(recs: list[dict], i: int) -> dict | None:
     """The next map record belonging to the same run, however far ahead.
 
@@ -225,7 +247,7 @@ def _next_map_this_run(recs: list[dict], i: int) -> dict | None:
     it this run's choice.
     """
     for j in range(i + 1, len(recs)):
-        if _starts_new_run(recs[j - 1], recs[j]) or _starts_new_map(recs[j - 1], recs[j]):
+        if _crosses_boundary(recs[j - 1], recs[j]):
             return None
         if _screen(recs[j]) == "map":
             return recs[j]
@@ -358,7 +380,9 @@ def _event(recs, i, rec):
     bot = opts.get(bidx) if rec.get("bot_action") == "choose_event_option" else rec.get("bot_action")
 
     human = None
-    for r in recs[i: i + 6]:
+    for k, r in enumerate(recs[i: i + 6]):
+        if k > 0 and _crosses_boundary(recs[i + k - 1], r):
+            break
         if _screen(r) != "event":
             break
         for o in ((_raw(r).get("event") or {}).get("options") or []):
