@@ -58,6 +58,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from bot import log_io  # noqa: E402
+from bot import run_recorder  # noqa: E402
 from bot.strategy import cards  # noqa: E402
 
 LOGS = ROOT / "logs"
@@ -177,17 +178,17 @@ def deck_shape(run: dict[str, Any]) -> dict[str, Any]:
             "density": engines / len(names), "starters": starters}
 
 
-BOSS_SNAPSHOT_KEY = "a1f17"
-
-
 def boss_shape(run: dict[str, Any]) -> dict[str, Any]:
     """The deck the run took into the act 1 boss, if it was recorded.
 
     `deck_at_floor` is written by `RunRecorder` on the way past each act boss.
     Runs recorded before that existed have no such key, and report None rather
     than a zero -- a missing measurement is not a density of 0%.
+
+    Resolved by act rather than by the literal key "a1f17": act layouts move
+    the boss, and reading it by floor is what hid the final-boss deck.
     """
-    snapshot = (run.get("deck_at_floor") or {}).get(BOSS_SNAPSHOT_KEY)
+    snapshot = run_recorder.boss_deck(run, 1)
     if not snapshot:
         return {"size": None, "engines": None, "density": None}
     names = [cards.base_name(n) for n in snapshot]

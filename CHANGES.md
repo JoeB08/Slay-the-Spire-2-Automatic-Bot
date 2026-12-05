@@ -828,3 +828,45 @@ is live `max_floor` is 0, so the comparison is against −2 and can never fire �
 so it was removed rather than kept for reassurance. The other showed the
 counter-inheritance line sat in a closure no test could reach; it is now a
 method on the tracker, and two tests pin it.
+
+---
+
+## The deck that fights the final boss was never recorded (2026-12-05)
+
+**Evidence A.** Deck snapshots fired on a hardcoded floor list,
+`MILESTONE_FLOORS = (17, 33, 50)`. Act layouts move the boss, so across the
+logged runs:
+
+| boss | floors actually seen | in the old list? |
+|---|---|---|
+| act 1 | 17 | yes |
+| act 2 | 33, **35** | 33 only |
+| act 3 | **48**, 50 | 50 only |
+
+Floor 48 is where *every* bot run that reached the final boss met it. So the
+deck that fights the final boss had never once been recorded — including on the
+run that won. The act 2 snapshot was lost whenever that act ran long.
+
+This was previously filed as "the third milestone can never fire, remove it",
+on the belief that the final boss is always floor 48. That was generalised from
+the bot's own runs; a human run reached floor 50. **Removing the entry would
+have been the wrong fix to the wrong bug.**
+
+Snapshots now trigger on the **boss screen** rather than a floor number. Keys
+stay `a{act}f{floor}`, so rows written before this read exactly as they did,
+and `boss_deck(record, act)` resolves an act's snapshot without the caller
+needing to know its floor — which is what `damage_per_round.py` now uses
+instead of the literal `"a1f17"`.
+
+Two things worth recording about the tests:
+
+- **The existing tests encoded the bug.** They asserted the deck was recorded
+  "at floor 17" using a fixture whose screen was `monster`. The fixture was
+  unfaithful — floor 17 *is* a boss screen — and the assertion passed only
+  because the trigger was the floor. Fixed, with the mirror added: a trash
+  fight on the boss floor must *not* be snapshotted.
+- **A mutation that nothing could catch found a real latent bug.** Nothing
+  distinguished "first matching key" from "last", because an act has one boss
+  and no fixture had two. Chasing it showed the keys were being sorted as
+  *strings*, so `a3f100` would sort before `a3f48`. The tie-break is now
+  defined (earliest floor — the boss the run met) and numeric.

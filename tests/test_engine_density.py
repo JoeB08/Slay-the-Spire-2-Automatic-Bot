@@ -168,7 +168,15 @@ def test_a_self_contained_engine_is_fed_by_nothing():
     assert cards._dilution_penalty("Blade Dance", deck) < 0.0
 
 
-# --- measuring it at floor 17 -----------------------------------------------
+# --- measuring it at the act boss -------------------------------------------
+#
+# Snapshots are taken on the BOSS SCREEN, not at a floor number. A hardcoded
+# (17, 33, 50) missed more than it caught: across the logged runs the act 2
+# boss appears on floor 33 and 35, and the act 3 boss on 48 and 50. Floor 48 is
+# where every bot run that reached the final boss met it, so the deck that
+# fights the final boss was never recorded once -- including on the run that
+# won it. These fixtures therefore say `state_type="boss"`, which is also what
+# the game actually reports on those floors.
 
 def _state(state_type="monster", floor=1, act=1, hp=70, draw=None):
     return GameState({
@@ -187,7 +195,7 @@ def _state(state_type="monster", floor=1, act=1, hp=70, draw=None):
 def test_the_deck_is_recorded_at_the_act_1_boss(tmp_path):
     rec = RunRecorder(tmp_path, "run_test.jsonl")
     rec.observe(_state(floor=1, draw=["Strike", "Defend"]), "choose_map_node", {})
-    rec.observe(_state(floor=17, draw=["Strike", "Infinite Blades"]), "play_card", {})
+    rec.observe(_state("boss", floor=17, draw=["Strike", "Infinite Blades"]), "play_card", {})
     rec.observe(_state(state_type="game_over", floor=17, hp=0), "menu_select", {})
 
     record = json.loads((tmp_path / "runs.jsonl").read_text(encoding="utf-8").strip())
@@ -198,8 +206,8 @@ def test_only_the_first_clean_reading_on_the_floor_is_kept(tmp_path):
     """A later poll in the same fight can be clean again, by which point the
     deck is not what the run took into the boss."""
     rec = RunRecorder(tmp_path, "run_test.jsonl")
-    rec.observe(_state(floor=17, draw=["Strike", "Infinite Blades"]), "play_card", {})
-    rec.observe(_state(floor=17, draw=["Shiv", "Shiv"]), "play_card", {})
+    rec.observe(_state("boss", floor=17, draw=["Strike", "Infinite Blades"]), "play_card", {})
+    rec.observe(_state("boss", floor=17, draw=["Shiv", "Shiv"]), "play_card", {})
     rec.observe(_state(state_type="game_over", floor=17, hp=0), "menu_select", {})
 
     record = json.loads((tmp_path / "runs.jsonl").read_text(encoding="utf-8").strip())
@@ -213,6 +221,75 @@ def test_ordinary_floors_are_not_snapshotted(tmp_path):
 
     record = json.loads((tmp_path / "runs.jsonl").read_text(encoding="utf-8").strip())
     assert record["deck_at_floor"] == {}
+
+
+def test_a_monster_on_the_boss_floor_is_not_snapshotted(tmp_path):
+    """The mirror of the rule: it is the boss screen that matters, not the
+    floor. A floor-17 trash fight is not the deck taken into the boss."""
+    rec = RunRecorder(tmp_path, "run_test.jsonl")
+    rec.observe(_state("monster", floor=17, draw=["Strike"]), "play_card", {})
+    rec.observe(_state(state_type="game_over", floor=17, hp=0), "menu_select", {})
+
+    record = json.loads((tmp_path / "runs.jsonl").read_text(encoding="utf-8").strip())
+    assert record["deck_at_floor"] == {}
+
+
+def test_the_act_2_boss_is_recorded_on_floor_35(tmp_path):
+    """Layouts move it. Floor 33 was in the old list and 35 was not, so this
+    snapshot was simply lost whenever the act ran long."""
+    rec = RunRecorder(tmp_path, "run_test.jsonl")
+    rec.observe(_state("boss", floor=35, act=2, draw=["Strike", "Choke"]), "play_card", {})
+    rec.observe(_state(state_type="game_over", floor=35, hp=0), "menu_select", {})
+
+    record = json.loads((tmp_path / "runs.jsonl").read_text(encoding="utf-8").strip())
+    assert record["deck_at_floor"]["a2f35"] == ["Choke", "Strike"]
+
+
+def test_the_final_boss_is_recorded_on_floor_48(tmp_path):
+    """The one that mattered most. Every bot run that reached the final boss
+    met it on floor 48, which was not in the list, so the deck that fights the
+    final boss had never once been recorded."""
+    rec = RunRecorder(tmp_path, "run_test.jsonl")
+    rec.observe(_state("boss", floor=48, act=3, draw=["Strike", "Finisher"]), "play_card", {})
+    rec.observe(_state(state_type="game_over", floor=48, hp=0), "menu_select", {})
+
+    record = json.loads((tmp_path / "runs.jsonl").read_text(encoding="utf-8").strip())
+    assert record["deck_at_floor"]["a3f48"] == ["Finisher", "Strike"]
+
+
+def test_boss_deck_resolves_an_act_without_knowing_the_floor():
+    """The caller cannot know whether this run's act 2 boss sat on 33 or 35."""
+    from bot import run_recorder as rr
+    assert rr.boss_deck({"deck_at_floor": {"a2f35": ["Choke"]}}, 2) == ["Choke"]
+    assert rr.boss_deck({"deck_at_floor": {"a2f33": ["Choke"]}}, 2) == ["Choke"]
+    assert rr.boss_deck({"deck_at_floor": {"a3f48": ["Finisher"]}}, 3) == ["Finisher"]
+    assert rr.boss_deck({"deck_at_floor": {"a1f17": ["Strike"]}}, 2) is None
+    assert rr.boss_deck({}, 1) is None
+
+
+def test_boss_deck_picks_the_earliest_floor_and_sorts_numerically():
+    """One act has one boss, so two snapshots for an act should not happen --
+    but recorded data is not a guarantee, and an undefined pick is worse than
+    a defined one. The earliest floor is the boss the run actually met.
+
+    Floor 100 is there because sorting the keys as strings puts "a3f100"
+    before "a3f48"; a mutation check showed nothing could tell the orderings
+    apart, and chasing it found that."""
+    from bot import run_recorder as rr
+    both = {"deck_at_floor": {"a3f48": ["Early"], "a3f100": ["Late"]}}
+    assert rr.boss_deck(both, 3) == ["Early"]
+    assert rr.boss_deck({"deck_at_floor": {"a2f35": ["B"], "a2f33": ["A"]}}, 2) == ["A"]
+
+
+def test_boss_deck_ignores_a_key_it_cannot_parse():
+    from bot import run_recorder as rr
+    assert rr.boss_deck({"deck_at_floor": {"a1fboss": ["X"]}}, 1) is None
+
+
+def test_boss_shape_reads_an_act_1_snapshot_on_any_floor():
+    """Old rows key it a1f17; the consumer must not depend on that literal."""
+    assert dpr.boss_shape({"deck_at_floor": {"a1f17": ["Strike", "Infinite Blades"]}})["size"] == 2
+    assert dpr.boss_shape({"deck_at_floor": {"a1f18": ["Strike", "Infinite Blades"]}})["size"] == 2
 
 
 def test_a_run_recorded_before_the_snapshot_existed_reports_no_density():

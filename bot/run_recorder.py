@@ -22,11 +22,47 @@ from .game_state import GameState
 
 RUNS_FILE = "runs.jsonl"
 
-# The act bosses, as global floor numbers. These are the floors where every
-# run that is still alive has had the same number of floors to shape a deck,
-# which is what makes a deck measured here comparable between runs -- unlike
-# the deck at death, which a run that died on floor 8 never got to build.
-MILESTONE_FLOORS = (17, 33, 50)
+# The act bosses are the comparable points: every run still alive there has had
+# the same *act* to shape a deck, unlike the deck at death, which a run that
+# died on floor 8 never got to build.
+#
+# They are found by the boss screen, NOT by floor number. A hardcoded
+# (17, 33, 50) missed more than it caught, because act layouts move the boss:
+# across the logged runs the act 2 boss appears on floor 33 *and* 35, and the
+# act 3 boss on 48 and 50. Floor 48 is where every bot run that reached the
+# final boss met it, so the deck that fights the final boss was never once
+# recorded -- including on the run that won it.
+#
+# Keys stay "a{act}f{floor}" so rows written before this read the same way, and
+# `boss_deck()` resolves an act's snapshot without knowing its floor.
+BOSS_SCREEN = "boss"
+
+
+def boss_deck(record: dict, act: int) -> Optional[list[str]]:
+    """The deck a recorded run took into the boss of `act`, or None.
+
+    Resolves by act rather than floor: the caller cannot know whether this
+    run's act 2 boss sat on floor 33 or 35.
+    """
+    snapshots = record.get("deck_at_floor") or {}
+    prefix = "a%df" % act
+    # Lowest floor first, and numerically: sorting the keys as strings puts
+    # "a3f100" before "a3f48". One act has one boss, so there should only ever
+    # be a single match -- but "should only ever" is not a guarantee about
+    # recorded data, and an undefined pick is worse than a defined one. The
+    # earliest floor is the right tie-break: it is the boss the run met.
+    matches = []
+    for key, deck in snapshots.items():
+        if not key.startswith(prefix):
+            continue
+        try:
+            floor = int(key[len(prefix):])
+        except ValueError:
+            continue
+        matches.append((floor, deck))
+    if not matches:
+        return None
+    return min(matches, key=lambda pair: pair[0])[1]
 
 
 
@@ -127,8 +163,11 @@ class RunRecorder:
         may have changed. A run that *loses* the boss never reaches
         `game_over` holding this deck, which is the whole reason it has to be
         captured on the way past.
+
+        Triggered by the boss screen rather than a floor number -- see
+        BOSS_SCREEN for why the floor list missed the final boss entirely.
         """
-        if gs.floor not in MILESTONE_FLOORS:
+        if gs.state_type != BOSS_SCREEN:
             return
         self.deck_at_floor.setdefault("a%sf%s" % (gs.act, gs.floor), sorted(deck))
 
