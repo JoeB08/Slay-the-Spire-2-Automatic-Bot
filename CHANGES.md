@@ -870,3 +870,43 @@ Two things worth recording about the tests:
   and no fixture had two. Chasing it showed the keys were being sorted as
   *strings*, so `a3f100` would sort before `a3f48`. The tie-break is now
   defined (earliest floor — the boss the run met) and numeric.
+
+---
+
+## The potion artifact gets its own bucket, and the elite gap is not a finding (2026-12-08)
+
+**A negative result first, recorded so it is not chased again.** Elites were
+the weakest comparison against human play, and multi-enemy fights looked like
+the reason: agreement read **20%** with three enemies alive against 57-67% with
+one or two. It is not a finding. Most of that 20% was the potion step, and with
+potion decisions separated the figures are:
+
+| living enemies | agreement |
+|---|---|
+| 1 | 64% |
+| 2 | 69% |
+| 3+ | 48% (n=21) |
+
+Still lower, but on 21 decisions and with **no mechanism**. The obvious
+candidate — that the bot neglects AoE in crowds — is dead: of 11 three-enemy
+divergences, the human played an AoE card where the bot did not **zero** times,
+the bot did so twice, and in 8 neither did. Nothing to act on.
+
+**The artifact that caused it now has a bucket.** The bot's potion step is a
+standing decision — "this potion is worth drinking in this position" — and it
+re-fires on every snapshot while the potion stays unspent. Counted as
+card-choice disagreements, one becomes dozens, and it has now produced a wrong
+headline figure **twice**: a single held Gambler's Brew put one boss fight at 2%
+where its real figure is 58%, and the multi-enemy look above read 20% for 48%.
+Both were one step from being reported.
+
+Knowing the trap was not enough -- it was documented in this file and still
+caught the next analysis. So `shadow_analyze.py` now separates these the way it
+already separates leftover-play-vs-hold, counted **once per position** rather
+than once per poll: 119 raw records in the 2026-11-21 capture collapse to 55
+positions. Card-choice figures move to boss 69%, elite 58%, monster 72%.
+
+Dropping them silently would be the other error. The bot wanting to drink in
+fights a winning human held through is a real strategic question -- it keeps its
+own line, named `policy:drink-vs-hold` rather than anything implying a defect,
+because which side is right is not yet known and needs a measured set.

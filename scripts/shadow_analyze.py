@@ -47,6 +47,20 @@ COMBAT = ("monster", "elite", "boss")
 # genuine strategic question, so they get their own bucket.
 STYLISTIC = "stylistic:leftover-play-vs-hold"
 
+# The bot's potion step is a standing decision -- "this potion is worth drinking
+# in this position" -- and it re-fires on every snapshot while the potion stays
+# unspent. Counted as card-choice disagreements, one of them becomes dozens: a
+# single held Gambler's Brew put one boss fight at 2% agreement where its real
+# card-choice figure is 58%, and a later look at multi-enemy fights read 20%
+# where the true figure is 48%. Both were nearly reported as findings.
+#
+# Same treatment as STYLISTIC, and for the same reason: counting them buries
+# the real disagreements, and dropping them silently would hide a genuine
+# strategic question -- the bot wants to drink in fights a winning human held
+# through. So they get their own bucket, counted once per distinct position
+# rather than once per poll.
+POTION = "policy:drink-vs-hold"
+
 
 def _load(path: Path) -> list[dict]:
     """The decision records, newest capture format or old.
@@ -123,6 +137,24 @@ def _deck_seen(rec: dict) -> list[str] | None:
 # that capture turned out to be harmless by luck -- the dying run ended on an
 # empty hand, so the combat hand-diff produced nothing. That is not a property
 # to rely on, so the rest are guarded here too.
+
+def _potion_position(rec: dict) -> tuple:
+    """Identifies the *position* a potion decision was taken in.
+
+    Collapses the repeats: the same held potion against the same enemies at the
+    same HP is one disagreement however many times it is polled. Deliberately
+    excludes the hand, which changes with every card played and would make each
+    poll look like a fresh position.
+    """
+    player = _player(rec)
+    enemies = ((_raw(rec).get("battle") or {}).get("enemies") or [])
+    return (
+        (rec.get("state") or {}).get("floor"),
+        tuple(sorted((p or {}).get("name", "?") for p in (player.get("potions") or []) if p)),
+        tuple((e.get("name"), e.get("hp")) for e in enemies),
+        player.get("hp"),
+    )
+
 
 def _next_same(recs: list[dict], i: int, screen: str, span: int = 8) -> dict | None:
     for j in range(i + 1, min(len(recs), i + 1 + span)):
@@ -409,6 +441,8 @@ def main() -> None:
     differ: Counter = Counter()
     unknown: Counter = Counter()
     stylistic: Counter = Counter()
+    potions: Counter = Counter()
+    potion_seen: set = set()
     examples: dict[str, list[str]] = defaultdict(list)
     repeats: dict[str, Counter] = defaultdict(Counter)
 
@@ -428,6 +462,14 @@ def main() -> None:
             one_shot_seen.add(visit)
         if st in COMBAT:
             human, bot = _combat(recs, i, rec)
+            # The bot would drink where the human played a card. A standing
+            # decision, not a card choice -- see POTION.
+            if rec.get("bot_action") == "use_potion":
+                key = _potion_position(rec)
+                if key not in potion_seen:
+                    potion_seen.add(key)
+                    potions[st] += 1
+                continue
             # Human ended the turn with cards still playable and nothing
             # incoming; the bot would have spent them. Bucket it separately.
             if (human == "end_turn" and bot not in (None, "end_turn")
@@ -479,6 +521,15 @@ def main() -> None:
         print("     separately so it neither counts against the bot nor hides a")
         print("     real strategic question.")
         for k, v in stylistic.most_common():
+            print(f"     {k}: {v}")
+        print()
+    if potions:
+        print(f"Reported separately ({POTION}): {sum(potions.values())} positions")
+        print("  -- the bot would drink a potion where the human played a card.")
+        print("     A standing decision, counted once per position rather than")
+        print("     once per poll: as card-choice disagreements these inflate")
+        print("     dozen-fold and have twice produced a wrong headline figure.")
+        for k, v in potions.most_common():
             print(f"     {k}: {v}")
         print()
     print(f"{'screen':14} {'same':>6} {'differ':>7} {'unclear':>8}   agreement")
