@@ -573,6 +573,47 @@ Gotchas the importer has to handle, all found by inspecting the output:
   tool — most bugs above were found by reading this after a live run rather
   than by inspection.
 
+## Card text: the file holds base values, the game renders live ones
+
+`bot/strategy/data/silent_cards.json` records each card's **base** text. The
+`description` in a live payload is what the game is rendering **right now**, so
+the two legitimately differ and comparing them naively produces false positives.
+Three distinct reasons, all confirmed against logged runs on 2026-12-11:
+
+**1. Scaling cards show their current value, not their base.**
+
+| card | file (base) | observed live |
+|---|---|---|
+| Murder | `Deal 1 damage.` + 1 per card drawn this combat | 8, 10, **30** |
+| Precise Cut | `Deal 13 damage.` − 2 per other card in hand | 5, 4, 3 |
+
+Murder at 30 is the same card as Murder at 8, 29 cards into a fight. Precise
+Cut goes *down*, so its base is the highest number it will ever show. **Neither
+is a data error** — this was investigated as one and the file is correct.
+
+**2. Energy is an image, not a word.** Live text reads `Gain
+[silent_energy_icon.png]`, where the file reads `Gain 1 Energy`. Any pattern
+matching the word misses it, and `\benergy\b` cannot match inside
+`silent_energy_icon` because the underscore is a word character. Match
+`energy_icon` as well — see `_GAINS_ENERGY_RE` and `_UTILITY_TEXT_RE`.
+
+**3. The game appends computed suffixes**: `(Hits 0 times)` on Finisher,
+`(Plays 0 Shivs)` on Knife Trap, `(Gain 0 Block)` on Mirage.
+
+**What this means for code.** Combat scoring reads `description` (live) and is
+correct to. `cards.py` card-reward scoring reads the file's `text`, which is
+also correct — a base value is the right thing to judge a card by before it is
+in the deck. Do not "reconcile" the two.
+
+**What a real drift would look like**, and what `scripts/check_card_data.py`
+therefore checks: a changed **cost**, a card that no longer appears at all, or
+a static (non-scaling, non-icon) text that differs. Costs were checked across
+every logged run and 0 of 151 observed cards disagreed.
+
+Cards absent from the file are mostly *not* Silent cards — statuses and curses
+(Burn, Dazed, Decay, Doubt, Beckon) and colourless cards (Discovery, Dark
+Shackles, Catastrophe). Absence there is by design, not a gap.
+
 ## Future direction
 
 Logs are schema'd as (state, action, outcome) specifically so a
