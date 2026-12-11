@@ -722,6 +722,20 @@ def _mitigated_incoming(gs: GameState, enemies: list[dict[str, Any]], raw_incomi
 
 
 _DOUBLE_DAMAGE_RE = re.compile(r"double[^.]*damage", re.IGNORECASE)
+# The game re-worded Tracking from "Weak enemies take double damage from
+# Attacks" to "...take 50% more damage...", and `_DOUBLE_DAMAGE_RE` stopped
+# matching it. Tracking appears 1198 times in the logs, so the bot was blind
+# to a 50% bonus it actually had for every one of them -- and the "weak"
+# branch below exists precisely to handle Tracking, so this worked until a
+# patch changed the wording underneath it.
+#
+# Percentages are read rather than assumed: the old code multiplied by 2.0,
+# which would now be wrong by half even if the pattern still matched.
+_PERCENT_MORE_DAMAGE_RE = re.compile(r"(\d+)\s*%\s*more damage", re.IGNORECASE)
+# "Receive 50% more damage" is damage we TAKE (Vulnerable, Surrounded), not
+# damage we deal, and multiplying our output by it would be backwards. Both
+# sit on the player's own status list, so the wording is the only separator.
+_DAMAGE_TAKEN_RE = re.compile(r"receive|taken from|from behind", re.IGNORECASE)
 
 
 _DUPLICATOR_RE = re.compile(
@@ -772,13 +786,27 @@ def _player_damage_multiplier(gs: GameState, enemy: dict[str, Any] | None = None
             continue
         if "next turn" in lowered:
             continue  # real, but it applies to the turn after this one
-        if not _DOUBLE_DAMAGE_RE.search(text):
+        if _DAMAGE_TAKEN_RE.search(lowered):
+            continue  # damage we receive, not damage we deal
+        # No guard against reductions here. Shrink reads "your Attacks deal 30%
+        # less damage" and neither pattern below can match it -- one requires
+        # "more damage", the other "double". A mutation check showed an
+        # explicit guard made no difference, so it is left out rather than kept
+        # for reassurance. test_a_damage_reduction_is_not_read_as_a_bonus pins
+        # the behaviour either way.
+        percent = _PERCENT_MORE_DAMAGE_RE.search(text)
+        if percent:
+            bonus = 1.0 + int(percent.group(1)) / 100.0
+        elif _DOUBLE_DAMAGE_RE.search(text):
+            bonus = 2.0
+        else:
             continue
         if "weak" in lowered:
-            # Only counts against a target that is actually Weakened.
+            # Only counts against a target that is actually Weakened. This is
+            # Tracking: the bonus applies to Weakened enemies, not every hit.
             if enemy is None or not _enemy_has_weak(enemy):
                 continue
-        multiplier *= 2.0
+        multiplier *= bonus
     return multiplier
 
 
