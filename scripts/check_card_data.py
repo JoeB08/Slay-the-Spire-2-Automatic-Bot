@@ -1,0 +1,186 @@
+"""Has the game drifted away from `data/silent_cards.json`?
+
+The file was pulled on 2026-08-26 and the game is fast-moving Early Access, so
+it needs checking against what the game has actually reported. Every logged run
+carries authoritative card payloads, so the check needs no new data.
+
+What it does NOT flag, because these differences are correct and reporting them
+drowns the real ones (see KNOWLEDGE.md, "Card text"):
+
+* **Scaling cards.** The file holds the base; the payload holds the value right
+  now. Murder reads 8, 10 or 30 depending on cards drawn this combat; Precise
+  Cut reads 5, 4 or 3 because it *decreases* per card in hand. Investigated as
+  a data error once -- the file was right both times.
+* **The energy icon.** Live text renders `[silent_energy_icon.png]` where the
+  file reads `1 Energy`.
+* **Computed suffixes** the game appends: `(Hits 0 times)`, `(Plays 0 Shivs)`,
+  `(Gain 0 Block)`.
+* **Cards absent from the file.** It is a *Silent* card list: statuses, curses
+  and colourless cards are out of scope by design.
+
+What it flags, because each would mean the file is genuinely wrong:
+
+* a **cost** that disagrees,
+* a **static text** -- no scaling clause, no icon, no suffix -- that differs.
+
+Cards never seen in play are reported separately and do **not** fail the check.
+Only cards that reached a deck are observable here, so "never seen" conflates
+three things it cannot tell apart: cut from the game, never offered, and offered
+but never picked by the bot's own deck policy. The third is the most likely and
+is a question about the bot, not the data.
+
+Usage:
+    python scripts/check_card_data.py            # all logs
+    python scripts/check_card_data.py --quiet    # exit code only
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import gzip
+import io
+import json
+import os
+import re
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+DATA = ROOT / "bot" / "strategy" / "data" / "silent_cards.json"
+
+# A card whose printed number depends on the board renders differently every
+# time it is polled, so its text can never be compared literally.
+SCALING = re.compile(
+    r"for each|per |equal to|additional damage|less damage|"
+    r"\(Hits \d+|\(Plays \d+|\(Gain \d+",
+    re.IGNORECASE,
+)
+ICON = re.compile(r"_icon\.png|\[[a-z_]+\.png\]", re.IGNORECASE)
+
+
+def _iter_logs(paths: list[str]):
+    for path in paths:
+        opener = (lambda p: gzip.open(p, "rt", encoding="utf-8", errors="replace")) \
+            if path.endswith(".gz") else \
+            (lambda p: io.open(p, encoding="utf-8", errors="replace"))
+        with opener(path) as handle:
+            for line in handle:
+                if '"name"' not in line:
+                    continue
+                try:
+                    yield json.loads(line)
+                except ValueError:
+                    continue
+
+
+def observed(paths: list[str]) -> dict[str, Counter]:
+    """Each base card's texts **as most recently seen**.
+
+    Oldest log first, and a newer log's readings replace an older log's for that
+    card. Pooling all of history instead was the first version of this, and it
+    reported no drift at all: a card whose text the game has *changed* still
+    matched, because the file agreed with how it used to read. Agreement with a
+    four-month-old payload is exactly what drift looks like.
+    """
+    latest: dict[str, Counter] = {}
+    for path in sorted(paths, key=lambda p: (os.path.getmtime(p), p)):
+        here: dict[str, Counter] = defaultdict(Counter)
+        for rec in _iter_logs([path]):
+            player = (rec.get("raw") or {}).get("player") or {}
+            for pile in ("hand", "draw_pile", "discard_pile", "exhaust_pile"):
+                for card in player.get(pile) or []:
+                    if not isinstance(card, dict):
+                        continue
+                    name = card.get("name")
+                    # Upgrades have their own file and their own base values.
+                    if not name or name.endswith("+"):
+                        continue
+                    here[name][(str(card.get("cost")), card.get("description") or "")] += 1
+        latest.update(here)
+    return latest
+
+
+def check(paths: list[str]) -> tuple[list[str], list[str]]:
+    """(drift, unseen). Only `drift` means the file is wrong."""
+    data = json.loads(DATA.read_text(encoding="utf-8"))
+    static = {c["name"]: c for c in data["cards"] + data["starters"]}
+    seen = observed(paths)
+    problems: list[str] = []
+
+    for name, variants in sorted(seen.items()):
+        entry = static.get(name)
+        if entry is None:
+            continue  # not a Silent card, or not in scope -- see the docstring
+        # Cost is checked in one direction only. In-combat effects *reduce* a
+        # card's displayed cost (Pinpoint costs 1 less per Skill played; Pounce
+        # makes the next Skill free), so seeing a cheaper cost than the file
+        # says proves nothing -- an earlier version of this flagged eight cards
+        # on single sightings of 0, every one of which a discount explains.
+        # A cost *higher* than the file cannot come from a discount, so that is
+        # the only direction worth reporting. A card that raises its own cost
+        # (Frantic Escape, "Increase the cost of this card by 1") can still
+        # produce a false positive here, so the message says what to check.
+        seen_costs = {int(c) for c, _ in variants if c.isdigit()}
+        file_cost = entry.get("cost")
+        if seen_costs and isinstance(file_cost, int) and max(seen_costs) > file_cost:
+            problems.append(
+                "cost: %s is %s in the file but was seen at %s -- a discount cannot "
+                "raise a cost, so either the file is stale or the card raises its own"
+                % (name, file_cost, max(seen_costs))
+            )
+        file_text = (entry.get("text") or "").strip()
+        live_texts = {desc.strip() for _, desc in variants}
+        if file_text in live_texts:
+            continue
+        # Only a text that cannot legitimately vary is worth comparing.
+        if SCALING.search(file_text) or any(SCALING.search(t) for t in live_texts):
+            continue
+        if ICON.search(file_text) or any(ICON.search(t) for t in live_texts):
+            continue
+        problems.append(
+            "text: %s\n      file: %s\n      game: %s"
+            % (name, file_text, sorted(live_texts)[0])
+        )
+
+    unseen = [name for name in sorted(static) if name not in seen]
+    return problems, unseen
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--quiet", action="store_true", help="exit code only")
+    ap.add_argument("logs", nargs="*", help="log files (default: logs/ and archives)")
+    args = ap.parse_args()
+
+    paths = args.logs or (
+        sorted(glob.glob(str(ROOT / "logs" / "*.jsonl")))
+        + sorted(glob.glob(str(ROOT / "logs" / "*.jsonl.gz")))
+        + sorted(glob.glob(str(ROOT / "stats" / "archive" / "*" / "*.jsonl.gz")))
+    )
+    if not paths:
+        if not args.quiet:
+            print("no logs to check against")
+        return 0
+
+    problems, unseen = check(paths)
+    if not args.quiet:
+        print("checked %s against %d log file(s)" % (os.path.basename(str(DATA)), len(paths)))
+        if not problems:
+            print("no drift: costs and static texts all agree")
+        for problem in problems:
+            print("  " + problem)
+        if unseen:
+            print("\n%d card(s) never seen in play. NOT a failure -- only cards that"
+                  % len(unseen))
+            print("reached a deck are observable, so this cannot tell being cut from")
+            print("never offered from never picked by the bot's deck policy:")
+            print("  " + ", ".join(unseen))
+    # Only real drift fails. An unseen card is a question, not a defect.
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
