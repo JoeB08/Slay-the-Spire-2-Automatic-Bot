@@ -1097,7 +1097,18 @@ def _unmet_condition(card: dict[str, Any], enemies: list[dict[str, Any]]) -> boo
     )
 
 
-_UTILITY_TEXT_RE = re.compile(r"\b(draw|energy|dexterity|strength|retain)\b", re.IGNORECASE)
+# `energy_icon`, not just `energy`: the game renders energy as an image
+# placeholder, so a card's live text reads "Next turn, gain
+# [silent_energy_icon.png]". `\benergy\b` cannot match inside
+# `silent_energy_icon` -- the underscore is a word character, so there is no
+# boundary on either side -- and the energy would be invisible here.
+# `_GAINS_ENERGY_RE` above already allows for this; this one did not.
+#
+# Latent, not observed: `_is_pure_block` only consults this for a card that
+# gives Block, and of the 12 cards logged with the icon in their text none
+# also gives Block. One printing of a Block-plus-energy card would trip it.
+_UTILITY_TEXT_RE = re.compile(
+    r"\b(draw|energy|dexterity|strength|retain)\b|energy_icon", re.IGNORECASE)
 
 
 def _is_pure_block(card: dict[str, Any]) -> bool:
