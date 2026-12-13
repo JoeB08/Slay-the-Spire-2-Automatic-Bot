@@ -51,14 +51,41 @@ sys.path.insert(0, str(ROOT))
 
 DATA = ROOT / "bot" / "strategy" / "data" / "silent_cards.json"
 
-# A card whose printed number depends on the board renders differently every
-# time it is polled, so its text can never be compared literally.
-SCALING = re.compile(
-    r"for each|per |equal to|additional damage|less damage|"
-    r"\(Hits \d+|\(Plays \d+|\(Gain \d+",
-    re.IGNORECASE,
-)
-ICON = re.compile(r"_icon\.png|\[[a-z_]+\.png\]", re.IGNORECASE)
+# Numbers in a live payload cannot be compared to the file at all, so they are
+# masked out and only the prose is compared.
+#
+# Strength and Dexterity are added into the *printed* number, with nothing in
+# the text to say so: Assassinate reads "Deal 10 damage" 183 times with no
+# Strength and "Deal 11" with Strength 1, and Blur reads "Gain 5 Block" 1353
+# times and "Gain 8" at Dexterity 3. Cards also scale on board state (Murder by
+# cards drawn, Precise Cut by cards in hand), and the game appends computed
+# suffixes like "(Hits 0 times)".
+#
+# An earlier version of this compared the numbers and flagged four cards whose
+# base values were correct -- it had taken the most recent sighting as the truth
+# and some of those were modifier-inflated. Masking digits catches what actually
+# matters, a card whose *effect* was re-worded, and cannot be fooled by any of
+# the above.
+NUMBERS = re.compile(r"\d+")
+SUFFIX = re.compile(r"\s*\((?:Hits|Plays|Gain)[^)]*\)", re.IGNORECASE)
+# The file writes "1 Energy"; the game renders an image. Both become one token,
+# or every energy card reads as drifted.
+ENERGY = re.compile(r"\[[a-z_]*energy[a-z_]*\.png\]|\benergy\b", re.IGNORECASE)
+ICON = re.compile(r"\[[a-z_]+\.png\]", re.IGNORECASE)
+
+
+def prose(text: str) -> str:
+    """A card's wording with every live-varying part removed."""
+    text = SUFFIX.sub("", text or "")
+    text = ENERGY.sub("<energy>", text)
+    text = ICON.sub("<icon>", text)
+    text = NUMBERS.sub("#", text)
+    text = " ".join(text.split()).strip().lower()
+    # The icon carries its own quantity, so the file's "1 Energy" and the
+    # game's "[silent_energy_icon.png]" differ by a leading number as well as
+    # the word. Collapse both to one token.
+    text = text.replace("# <energy>", "<energy>")
+    return text
 
 
 def _iter_logs(paths: list[str]):
@@ -132,13 +159,10 @@ def check(paths: list[str]) -> tuple[list[str], list[str]]:
                 % (name, file_cost, max(seen_costs))
             )
         file_text = (entry.get("text") or "").strip()
-        live_texts = {desc.strip() for _, desc in variants}
-        if file_text in live_texts:
+        live_texts = {desc.strip() for _, desc in variants if desc}
+        if not live_texts:
             continue
-        # Only a text that cannot legitimately vary is worth comparing.
-        if SCALING.search(file_text) or any(SCALING.search(t) for t in live_texts):
-            continue
-        if ICON.search(file_text) or any(ICON.search(t) for t in live_texts):
+        if prose(file_text) in {prose(t) for t in live_texts}:
             continue
         problems.append(
             "text: %s\n      file: %s\n      game: %s"

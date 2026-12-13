@@ -53,11 +53,52 @@ def test_a_changed_cost_is_drift(tmp_path, monkeypatch):
     assert any("cost" in d for d in drift)
 
 
-def test_a_changed_static_text_is_drift(tmp_path, monkeypatch):
+def test_a_changed_number_alone_is_not_drift(tmp_path, monkeypatch):
+    """Numbers cannot be compared at all, so only prose is.
+
+    Strength and Dexterity are added into the *printed* number with nothing in
+    the text to say so: Assassinate reads "Deal 10 damage" 183 times with no
+    Strength and "Deal 11" at Strength 1; Blur reads "Gain 5 Block" 1353 times
+    and "Gain 8" at Dexterity 3. An earlier version compared the numbers and
+    reported four cards as stale whose base values were correct -- it had taken
+    the latest sighting as truth and some were modifier-inflated.
+
+    The cost of this rule is real and worth stating: a genuine balance patch
+    that only changes a number will not be caught here. Catching it would mean
+    separating base from modified, which the payload does not support."""
     _data(tmp_path, monkeypatch, [{"name": "Defend", "cost": 1, "text": "Gain 5 Block."}])
     logs = _log(tmp_path, [{"name": "Defend", "cost": "1", "description": "Gain 8 Block."}])
     drift, _ = ccd.check(logs)
-    assert any("text" in d for d in drift)
+    assert not any("text" in d for d in drift)
+
+
+def test_a_reworded_effect_is_drift(tmp_path, monkeypatch):
+    """What the check is actually for: the effect itself changing."""
+    _data(tmp_path, monkeypatch, [{"name": "Haze", "cost": 2,
+                                   "text": "Sly. Apply 4 Poison to ALL enemies."}])
+    logs = _log(tmp_path, [{"name": "Haze", "cost": "2",
+                            "description": "Apply 4 Poison and 1 Weak to ALL enemies."}])
+    drift, _ = ccd.check(logs)
+    assert any("Haze" in d for d in drift)
+
+
+def test_losing_a_keyword_is_drift(tmp_path, monkeypatch):
+    """Sly is load-bearing -- it drives synergy scoring -- so a card losing it
+    must not slip through."""
+    _data(tmp_path, monkeypatch, [{"name": "Haze", "cost": 2, "text": "Sly. Apply Poison."}])
+    logs = _log(tmp_path, [{"name": "Haze", "cost": "2", "description": "Apply Poison."}])
+    drift, _ = ccd.check(logs)
+    assert any("Haze" in d for d in drift)
+
+
+def test_the_energy_word_and_the_icon_are_the_same_token(tmp_path, monkeypatch):
+    """The file writes "1 Energy" where the game renders an image, including
+    mid-sentence ("Costs 1 less Energy")."""
+    _data(tmp_path, monkeypatch, [{"name": "Pinpoint", "cost": 2,
+          "text": "Deal 15 damage. Costs 1 less Energy for each Skill played this turn."}])
+    logs = _log(tmp_path, [{"name": "Pinpoint", "cost": "2",
+          "description": "Deal 11 damage. Costs 1 less [silent_energy_icon.png] for each Skill played this turn."}])
+    assert ccd.check(logs)[0] == []
 
 
 def test_an_agreeing_card_is_not_drift(tmp_path, monkeypatch):
