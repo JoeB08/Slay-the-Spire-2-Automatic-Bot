@@ -210,3 +210,51 @@ def test_a_newer_log_overrides_an_older_one(tmp_path, monkeypatch):
     os.utime(old_log, (1_800_000_000, 1_800_000_000))
     drift, _ = ccd.check([str(old_log), str(new_log)])
     assert not any("Haze" in d for d in drift)
+
+
+def test_a_cost_is_only_wrong_if_the_game_usually_disagrees(tmp_path, monkeypatch):
+    """Dominant AND dearer. Each half came from a false positive.
+
+    Dearer alone reported Strangle stale on 6 sightings at cost 2 against 1950
+    at cost 1 -- cards that raise their own cost put stray values in the data.
+    Dominant alone reported Murder, Pounce and Predator, every sighting of
+    which was discounted to 0, and Pinpoint, whose own text says it "costs 1
+    less for each Skill played this turn".
+    """
+    _data(tmp_path, monkeypatch, [{"name": "Strangle", "cost": 1, "text": "Deal damage."}])
+    cards = [{"name": "Strangle", "cost": "1", "description": "Deal damage."}] * 50
+    cards += [{"name": "Strangle", "cost": "2", "description": "Deal damage."}]
+    logs = _log(tmp_path, cards)
+    drift, _ = ccd.check(logs)
+    assert not any("cost" in d for d in drift), "a stray dearer sighting is not drift"
+
+
+def test_a_cost_the_game_usually_reads_dearer_is_drift(tmp_path, monkeypatch):
+    _data(tmp_path, monkeypatch, [{"name": "Outbreak", "cost": 1, "text": "Apply Poison."}])
+    cards = [{"name": "Outbreak", "cost": "3", "description": "Apply Poison."}] * 50
+    cards += [{"name": "Outbreak", "cost": "1", "description": "Apply Poison."}]
+    logs = _log(tmp_path, cards)
+    drift, _ = ccd.check(logs)
+    assert any("cost" in d for d in drift)
+
+
+def test_a_card_seen_only_while_discounted_is_not_drift(tmp_path, monkeypatch):
+    """Every sighting of Murder, Pounce and Predator was at cost 0."""
+    _data(tmp_path, monkeypatch, [{"name": "Pounce", "cost": 2, "text": "Deal damage."}])
+    logs = _log(tmp_path, [{"name": "Pounce", "cost": "0", "description": "Deal damage."}] * 40)
+    drift, _ = ccd.check(logs)
+    assert not any("cost" in d for d in drift)
+
+
+def test_the_real_data_file_has_no_drift():
+    """The live check. After the 2026-12-14 corrections this must stay clean,
+    so a future game patch shows up as a failing test rather than quietly
+    wrong card scoring."""
+    import glob
+    root = SCRIPT.parent.parent
+    logs = (sorted(glob.glob(str(root / "logs" / "*.jsonl")))
+            + sorted(glob.glob(str(root / "logs" / "*.jsonl.gz"))))
+    if not logs:
+        return
+    drift, _ = ccd.check(logs)
+    assert drift == [], "card data has drifted from the game:\n  " + "\n  ".join(drift)

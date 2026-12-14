@@ -150,14 +150,34 @@ def check(paths: list[str]) -> tuple[list[str], list[str]]:
         # the only direction worth reporting. A card that raises its own cost
         # (Frantic Escape, "Increase the cost of this card by 1") can still
         # produce a false positive here, so the message says what to check.
-        seen_costs = {int(c) for c, _ in variants if c.isdigit()}
+        # The dominant reading, not merely a sighting. Strangle was reported
+        # stale on 6 sightings at cost 2 against 1950 at cost 1 -- cards that
+        # raise their own cost (Frantic Escape) and one-off effects put stray
+        # values in the data, so a cost is only wrong if the game usually
+        # disagrees with the file.
+        costs: Counter = Counter()
+        for cost, _ in variants:
+            if cost.isdigit():
+                costs[int(cost)] += variants[(cost, _)]
         file_cost = entry.get("cost")
-        if seen_costs and isinstance(file_cost, int) and max(seen_costs) > file_cost:
-            problems.append(
-                "cost: %s is %s in the file but was seen at %s -- a discount cannot "
-                "raise a cost, so either the file is stale or the card raises its own"
-                % (name, file_cost, max(seen_costs))
-            )
+        if costs and isinstance(file_cost, int):
+            usual, _count = costs.most_common(1)[0]
+            # Dominant AND dearer. Both halves are needed and each was learned
+            # from a false positive:
+            #   * dearer alone reported Strangle on 6 sightings at 2 against
+            #     1950 at 1 -- cards that raise their own cost put stray values
+            #     in the data;
+            #   * dominant alone reported Murder, Pounce and Predator, every
+            #     sighting of which was discounted to 0, and Pinpoint, which
+            #     says outright that it "costs 1 less for each Skill played".
+            # The cost of this, as with numbers: a patch that *lowers* a cost
+            # cannot be told from a discount and will not be caught.
+            if usual > file_cost:
+                problems.append(
+                    "cost: %s is %s in the file but reads %s in %d of %d sightings "
+                    "-- a discount cannot raise a cost"
+                    % (name, file_cost, usual, costs[usual], sum(costs.values()))
+                )
         file_text = (entry.get("text") or "").strip()
         live_texts = {desc.strip() for _, desc in variants if desc}
         if not live_texts:
