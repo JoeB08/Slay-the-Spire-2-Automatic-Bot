@@ -63,8 +63,13 @@ if (-not $Pause -and -not $Resume -and (Test-Path $stamp)) {
 
 $target = if ($Pause) { $true } elseif ($Resume) { $false } else { -not (Test-Paused) }
 
-# Stamp every honoured toggle, in either direction, so the next one debounces.
-Set-Content -Path $stamp -Value (Get-Date -Format o) -Encoding utf8
+# Stamp honoured TOGGLES only, in either direction, so the next one debounces.
+# Not -Pause/-Resume: those are deliberate commands, and stamping them armed
+# the debounce against the user's next genuine press for six seconds -- so an
+# explicit resume made the following hotkey press do nothing.
+if (-not $Pause -and -not $Resume) {
+    Set-Content -Path $stamp -Value (Get-Date -Format o) -Encoding utf8
+}
 
 if ($target) {
     Set-Content -Path $pauseFile -Value "paused" -Encoding utf8
