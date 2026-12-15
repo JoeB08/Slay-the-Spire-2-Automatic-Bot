@@ -1135,8 +1135,22 @@ def _unmet_condition(card: dict[str, Any], enemies: list[dict[str, Any]]) -> boo
 # Latent, not observed: `_is_pure_block` only consults this for a card that
 # gives Block, and of the 12 cards logged with the icon in their text none
 # also gives Block. One printing of a Block-plus-energy card would trip it.
+# `discard` and `shiv` belong here as much as `draw` does, and their absence
+# made two real cards read as plain Defends:
+#
+#   Survivor          "Gain 8 Block. Discard 1 card."
+#   Cloak and Dagger  "Gain 6 Block. Add 1 Shiv into your Hand."
+#
+# Survivor's discard is the Sly enabler -- discarding Ricochet or Untouchable
+# plays it for free, which is the Silent's core engine -- and Cloak and Dagger
+# generates a Shiv. Neither is "a card that only blocks", but `_is_pure_block`
+# said both were, 186 times across the logged runs (124 Survivor, 62 Cloak and
+# Dagger). Reported live: Survivor and Ricochet in hand against 17 incoming,
+# and the bot played a 5-Block Defend over Survivor's 8 Block plus 12 free
+# damage, at the same cost.
 _UTILITY_TEXT_RE = re.compile(
-    r"\b(draw|energy|dexterity|strength|retain)\b|energy_icon", re.IGNORECASE)
+    r"\b(draw|discard|energy|dexterity|strength|retain|shivs?)\b|energy_icon",
+    re.IGNORECASE)
 
 
 def _is_pure_block(card: dict[str, Any]) -> bool:

@@ -47,3 +47,39 @@ def test_a_block_card_that_also_gives_energy_is_not_pure_block():
 
 def test_a_plain_defend_is_still_pure_block():
     assert combat._is_pure_block({"name": "Defend", "description": "Gain 5 Block."})
+
+
+# --- a block card that enables something is not a plain Defend ---------------
+#
+# `_UTILITY_TEXT_RE` had no word for `discard` or `shiv`, so two real cards read
+# as plain Defends -- 186 times across the logged runs (124 Survivor, 62 Cloak
+# and Dagger). Survivor's discard is the Sly enabler: discarding Ricochet plays
+# it for free, which is the Silent's core engine. Reported from live play:
+# Survivor and Ricochet in hand against 17 incoming, and the bot played a
+# 5-Block Defend over Survivor's 8 Block plus 12 free damage at the same cost.
+
+SURVIVOR = {"name": "Survivor", "description": "Gain 8 Block. Discard 1 card."}
+CLOAK = {"name": "Cloak and Dagger",
+         "description": "Gain 6 Block. Add 1 Shiv into your Hand."}
+
+
+def test_a_block_card_that_discards_is_not_pure_block():
+    """The discard is what triggers a Sly card for free."""
+    assert not combat._is_pure_block(SURVIVOR)
+
+
+def test_a_block_card_that_makes_a_shiv_is_not_pure_block():
+    assert not combat._is_pure_block(CLOAK)
+
+
+def test_a_block_card_that_draws_is_still_not_pure_block():
+    """Backflip was already handled; it must stay handled."""
+    assert not combat._is_pure_block(
+        {"name": "Backflip", "description": "Gain 5 Block. Draw 2 cards."})
+
+
+def test_a_real_defend_is_still_pure_block():
+    """The whole point of the classification: a Defend does nothing else, so
+    skipping it when nothing needs blocking is correct."""
+    assert combat._is_pure_block({"name": "Defend", "description": "Gain 5 Block."})
+    assert combat._is_pure_block({"name": "Defend+", "description": "Gain 8 Block."})

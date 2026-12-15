@@ -910,3 +910,51 @@ Dropping them silently would be the other error. The bot wanting to drink in
 fights a winning human held through is a real strategic question -- it keeps its
 own line, named `policy:drink-vs-hold` rather than anything implying a defect,
 because which side is right is not yet known and needs a measured set.
+
+---
+
+## A block card that enables something is not a plain Defend (2026-12-15)
+
+**Evidence A, from live play.** Watching run 87, the user reported that the bot
+held Survivor and Ricochet against 17 incoming and played a 5-Block Defend
+instead. Survivor costs the same, gives **8** Block, and its discard would have
+triggered Ricochet -- Sly, so discarded it plays free -- for 12 damage. Strictly
+better on both axes, and passed over.
+
+`card_db.is_sly` was not the problem: Ricochet is correctly flagged in both the
+live payload and the static data. The problem is one word missing from one
+regex. `_UTILITY_TEXT_RE` read
+
+    draw | energy | dexterity | strength | retain
+
+with no term for **discard** or **shiv**, so `_is_pure_block` answered True for
+
+| card | text | what was invisible |
+|---|---|---|
+| Survivor | Gain 8 Block. Discard 1 card. | the Sly enabler |
+| Cloak and Dagger | Gain 6 Block. Add 1 Shiv into your Hand. | the Shiv |
+
+`_is_pure_block` exists so the value step can skip a card that only blocks when
+nothing needs blocking. Both of these do something else, and both were being
+treated as Defends -- **186 times across the logged runs** (124 Survivor, 62
+Cloak and Dagger). Discarding a Sly card is the Silent's core win condition, and
+the one function asking "does this block card do anything else?" could not see
+it.
+
+This is the **third** instance of the same bug class in this file: an
+incomplete vocabulary list in a regex that reads card text. The first was
+`_GAINS_ENERGY_RE` missing the energy image placeholder; the second was
+`_UTILITY_TEXT_RE` missing it as well; this is the third. The lesson is not
+"add the word" -- it is that **every such list is a hypothesis about the game's
+vocabulary, and the game's vocabulary is not ours to assume.**
+
+### Measured while investigating, and NOT acted on
+
+Across 32,859 logged combat decisions, 6,888 had nothing attacking
+(`incoming == 0`). Of those, 903 played a card the bot itself classifies as pure
+block, and 197 did so with an attack playable instead.
+
+That looks like a second finding and it is not yet one. 186 of the 903 are the
+misclassification above, so the number is contaminated by the very bug being
+fixed. It wants re-measuring after this change before anyone concludes the
+leftover-energy rule spends on the wrong thing.
