@@ -129,8 +129,14 @@ def test_the_supervisor_holds_stall_detection_while_paused():
 
 def test_the_pause_file_is_never_published():
     """`logs/*` is excluded from the public copy, so a pause file left behind
-    cannot be committed or published."""
-    assert pause.PAUSE_FILE.parent.name == "logs"
+    cannot be committed or published.
+
+    Read from the source, not from `pause.PAUSE_FILE`: conftest redirects that
+    attribute for every test so none of them can see the developer's live
+    switch, which would make this assertion about a temp directory."""
+    src = (Path(__file__).resolve().parent.parent / "bot" / "pause.py").read_text(
+        encoding="utf-8")
+    assert 'parent.parent / "logs" / "PAUSE"' in src
 
 
 def test_the_loop_checks_the_switch_before_it_polls():
@@ -204,6 +210,13 @@ def test_the_toggle_script_really_debounces(tmp_path):
                                     capture_output=True, text=True, timeout=60)
     try:
         run("-Resume")
+        # Clear the debounce stamp. This test drives the REAL switch, so a
+        # recent genuine toggle -- a keypress, the hotkey listener -- leaves a
+        # fresh stamp that eats the first press below and fails the test for
+        # reasons that have nothing to do with the code.
+        stamp = SCRIPT.parent.parent / "logs" / ".pause_toggle"
+        if stamp.exists():
+            stamp.unlink()
         run()                      # press: pauses
         second = run()             # the double-fire
         assert "ignoring a repeat press" in second.stdout

@@ -384,6 +384,19 @@ def _nonzero_amount(match: "re.Match[str] | None") -> bool:
     return int(raw) > 0
 
 
+def _weak_applied(card: dict[str, Any]) -> int:
+    """How much Weak this card applies, 0 if none.
+
+    `_card_applies_weak` is only a yes/no, and the amount is the whole question
+    here: one Weak barely pays for the card, two is worth a turn.
+    """
+    m = _WEAK_RE.search(card.get("description", "") or "")
+    if not m:
+        return 0
+    raw = m.group(1)
+    return int(raw) if raw.isdigit() else 0
+
+
 def _card_applies_weak(card: dict[str, Any]) -> bool:
     return _nonzero_amount(_WEAK_RE.search(card.get("description", "")))
 
@@ -1373,7 +1386,15 @@ def _is_dud_this_turn(card: dict[str, Any], gs: GameState) -> bool:
     # turn where the enemy was merely buffing it played Backflip into 18 Block
     # against 0 incoming. Weak also lasts into the enemy's next turn, so
     # applying it while they wind up a buff is setup, not waste.
-    if _card_applies_weak(card) and not _card_damage(card) and not _card_poison(card):
+    # `not _card_block(card)` is the exemption the comment above has always
+    # described and the condition never had. Leg Sweep gives Block as well as
+    # Weak, so it was written off on every buff turn and never reached the
+    # playable hand at all -- which is why the bot stacked Defends instead.
+    # Reported live on 2026-12-15 (floor 31, Defend over an affordable Leg
+    # Sweep) and measured at 45 such turns across 89 runs, 18 of them on the
+    # act 1 boss floor.
+    if (_card_applies_weak(card) and not _card_damage(card)
+            and not _card_poison(card) and not _card_block(card)):
         live = [e for e in gs.enemies if e.get("hp", 0) > 0]
         if live and not any(_enemy_attack_damage(e) > 0 for e in live):
             return True
@@ -3248,6 +3269,28 @@ def _step_value(
     """Best-synergy non-attack play for the deck. See step 3."""
     active_enemies = ctx.active_enemies
     must_block = ctx.must_block
+
+    # On a turn when nothing is attacking, damage comes first.
+    #
+    # The ladder puts value above damage, which is right while a fight is
+    # being survived -- but on a free turn it spent the turn on cards that
+    # change nothing about the race. Measured over 89 logged runs: 1,043 turns
+    # with nothing attacking where a non-damage card was played with an
+    # affordable attack in hand, 314 of them on boss floors. Reported from
+    # live play three times, each the same shape: Defend over Leg Sweep at
+    # floor 31, and Backflip over three Strikes at floor 17 against a 182 HP
+    # Soul Fysh, twice.
+    #
+    # Powers and sequencing are NOT affected: they sit at rungs 1.2 and 1.4,
+    # above this one, so a Power still lands early where it scales best. This
+    # only yields the rung-3 value play, and only when an attack is actually
+    # affordable.
+    if not any(_enemy_attack_damage(e) > 0 for e in active_enemies):
+        if any(
+            (_card_damage(c) > 0 or _card_shiv_count(c) > 0) and _cost_int(c) <= gs.energy
+            for c in hand
+        ):
+            return None
 
     # 3. Value: best-synergy non-attack play for the deck (debuffs, draw, sly, etc).
     # Pure block cards are excluded here when blocking isn't actually needed --

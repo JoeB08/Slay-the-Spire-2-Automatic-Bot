@@ -995,3 +995,62 @@ replacement test searched the source as *text*, so neutering the call to
 `None and pause.wait_while_paused(...)` kept the substring and passed again.
 It reads the loop as an AST now and requires the call to be a statement before
 the poll.
+
+---
+
+## Damage comes first on a free turn (2026-12-15)
+
+**Reported live three times in one session, each the same shape:** a turn when
+nothing was attacking, spent on a card that did not advance the race. Defend
+over an affordable Leg Sweep at floor 31; Backflip over three Strikes at floor
+17 against a 182 HP Soul Fysh, twice.
+
+Two separate causes, and the first is the more embarrassing.
+
+### Leg Sweep was never even in the hand
+
+`_is_dud_this_turn` writes off a Weak card when nothing is winding up. The
+comment above that rule says, in full:
+
+> The Block exemption matters and was missing: Leg Sweep reads "Apply 2 Weak.
+> Gain 12 Block", so writing it off left the bot unable to play a 12-Block card
+> at all -- it stacked two Defends for 10 instead.
+
+The condition never had the exemption the comment describes. So Leg Sweep was
+discarded as a dud on every buff turn and never reached `_playable_hand`.
+One missing clause, `and not _card_block(card)`.
+
+### Value outranked damage on turns where value changed nothing
+
+The ladder puts value (rung 3) above damage (rung 4), which is right while a
+fight is being survived and wrong on a free turn. Measured over 89 logged runs:
+**1,043 turns** with nothing attacking where a non-damage card was played with
+an affordable attack in hand, **314 of them on boss floors**.
+
+`_step_value` now yields when nothing is attacking and an attack is affordable.
+Powers and sequencing are untouched -- they sit at rungs 1.2 and 1.4, above
+this -- so a Power still lands early where it scales best.
+
+**This is the largest behavioural change the bot has had**, and the user's
+call. The evidence only firmly supports the 64 pure-Defend cases; the rest are
+draw and setup plays that are arguably fine. It wants a set either side.
+
+### What was built and thrown away
+
+A pre-emptive Weak rule with a `WEAK_WORTH_PREEMPTING = 2` threshold, at the
+user's suggestion that one Weak is not worth a card. It worked, and it was
+deleted: once the dud fix lets Leg Sweep into the hand, the existing ranking
+already plays it, and a second mechanism for the same outcome is one more thing
+to keep right. Its `_fight_ends_this_turn` guard turned out to be unreachable
+as well -- that helper means a DeathBlow is winding up, and a DeathBlow is an
+attack, so a branch requiring nothing to be attacking could never see one.
+
+### And the pause switch could hang the whole test suite
+
+A leftover `logs/PAUSE` hung every test that runs `BotLoop.run()`: those patch
+`time.sleep` to a no-op, and `wait_while_paused` spins on sleep, so the
+combination is an unbreakable busy-loop. The suite produced no output and no
+failing test, and the cause looked like the combat change being made at the
+time. A `conftest` fixture now redirects `PAUSE_FILE` for every test, because
+the bot is right to block -- it is the tests that must not depend on a file
+outside the repository.

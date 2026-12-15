@@ -119,3 +119,25 @@ def _never_touch_the_real_game(monkeypatch):
 def load_fixture(name: str) -> dict:
     with open(FIXTURES / name, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+@pytest.fixture(autouse=True)
+def _never_see_the_real_pause_switch(tmp_path_factory, monkeypatch):
+    """No test may consult the developer's live pause file.
+
+    `bot/pause.py` blocks the loop while `logs/PAUSE` exists, and several tests
+    patch `time.sleep` to a no-op and then run `BotLoop.run()`. With a real
+    pause file present that combination is an unbreakable busy-loop: on
+    2026-12-15 a leftover PAUSE hung the whole suite with no output and no
+    failing test to point at, and the cause looked like an unrelated change to
+    combat.
+
+    Redirected here rather than guarded in the bot, because the bot's
+    behaviour is right -- it is the tests that must not depend on a file
+    outside the repository.
+    """
+    import bot.pause
+    monkeypatch.setattr(
+        bot.pause, "PAUSE_FILE",
+        tmp_path_factory.mktemp("pause") / "PAUSE",
+    )
