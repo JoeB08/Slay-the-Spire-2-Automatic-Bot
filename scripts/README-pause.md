@@ -24,6 +24,16 @@ Windows gives a shortcut a global hotkey, and no extra software is needed.
 
 That combination now toggles pause from inside the game.
 
+### A press that fires twice
+
+A Windows shortcut hotkey sometimes fires more than once for one press.
+Measured live: four presses each produced a pause and an unwanted resume 4-5
+seconds later, so the bot never stayed stopped and the switch looked broken.
+
+The toggle ignores a repeat press within 6 seconds, so a double-fire is
+harmless -- it pauses and stays paused. To resume, wait a moment and press
+again. `-Pause` and `-Resume` are explicit and never debounced.
+
 ### If the hotkey feels sluggish
 
 Windows shortcut hotkeys go through Explorer and can take a beat, especially

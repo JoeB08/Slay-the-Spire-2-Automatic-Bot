@@ -168,3 +168,45 @@ def test_the_loop_checks_the_switch_before_it_polls():
     assert check is not None, "the loop must consult the pause switch as a statement"
     assert poll is not None
     assert check < poll, "the switch must be checked BEFORE the state is polled"
+
+
+# --- the hotkey fires more than once ----------------------------------------
+
+def test_the_toggle_script_debounces_a_repeat_press():
+    """A Windows shortcut hotkey can fire twice for one press.
+
+    Measured live on 2026-12-15: four presses each produced a pause and an
+    unwanted resume 4-5 seconds later, so the bot never stayed stopped. A
+    toggle is the worst shape for that, because the second fire silently
+    undoes the first and the switch looks broken rather than bouncy.
+
+    Checked by source because the debounce lives in PowerShell: the test suite
+    runs on Linux in CI, where the script cannot be executed at all.
+    """
+    src = (Path(__file__).resolve().parent.parent / "scripts" / "pause_bot.ps1").read_text(
+        encoding="utf-8")
+    assert "$DebounceSeconds" in src, "the toggle must debounce repeat presses"
+    guard = src.split("$DebounceSeconds", 1)[1].split("$target =", 1)[0]
+    assert "LastWriteTime" in guard, "the debounce must measure the pause's age"
+    assert "-not $Pause -and -not $Resume" in guard, \
+        "-Pause and -Resume are explicit and must never be debounced"
+
+
+def test_the_toggle_script_really_debounces(tmp_path):
+    """The behaviour itself, where PowerShell exists to run it."""
+    import shutil, subprocess
+    ps = shutil.which("powershell") or shutil.which("pwsh")
+    if ps is None:
+        return  # not Windows; the source check above still applies
+    script = Path(__file__).resolve().parent.parent / "scripts" / "pause_bot.ps1"
+    run = lambda *a: subprocess.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass",
+                                     "-File", str(script), *a],
+                                    capture_output=True, text=True, timeout=60)
+    try:
+        run("-Resume")
+        run()                      # press: pauses
+        second = run()             # the double-fire
+        assert "ignoring a repeat press" in second.stdout
+        assert "PAUSED" in run("-Status").stdout, "the pause must survive a double-fire"
+    finally:
+        run("-Resume")

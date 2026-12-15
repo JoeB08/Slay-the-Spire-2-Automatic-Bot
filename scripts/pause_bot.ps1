@@ -37,8 +37,23 @@ if ($Status) {
     return
 }
 
-# Decide the target state, then write it. Toggling reads once and acts once, so
-# two fast presses cannot both read "running" and both try to pause.
+# Debounce. A Windows shortcut hotkey can fire more than once for a single
+# press -- measured live on 2026-12-15, four presses each produced a pause and
+# an unwanted resume 4-5 seconds later, so the bot never stayed stopped. A
+# toggle is the worst shape for that, because the second fire silently undoes
+# the first. Within the window, a repeat fire is ignored rather than honoured.
+#
+# -Pause and -Resume are explicit and always obeyed; only the toggle debounces.
+$DebounceSeconds = 6
+if (-not $Pause -and -not $Resume -and (Test-Paused)) {
+    $age = (Get-Date) - (Get-Item $pauseFile).LastWriteTime
+    if ($age.TotalSeconds -lt $DebounceSeconds) {
+        Write-Host ("still PAUSED -- ignoring a repeat press {0:N1}s after the last one." -f $age.TotalSeconds) -ForegroundColor Yellow
+        Write-Host "Wait a moment, then press again to resume." -ForegroundColor DarkGray
+        return
+    }
+}
+
 $target = if ($Pause) { $true } elseif ($Resume) { $false } else { -not (Test-Paused) }
 
 if ($target) {
