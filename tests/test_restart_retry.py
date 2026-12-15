@@ -105,3 +105,20 @@ def test_recover_still_reports_a_real_failure():
     mod, h = _fresh([False, False])
     assert mod.recover("the bot process is gone", 1) is False
     assert any("restart FAILED" in m for m in h.said)
+
+
+def test_the_supervisor_starts_the_bot_before_watching():
+    """A cold start must not look like a crash.
+
+    main() used to enter the watch loop without starting anything, assuming
+    the bot had been launched separately. When it had not, the first health
+    check a full POLL_SECONDS later found nothing and reported "the bot
+    process is gone" before recovering -- true, but it reads as a failure, and
+    three cold starts on 2026-12-15 each logged one before playing a card.
+    """
+    source = SCRIPT.read_text(encoding="utf-8")
+    head = source.split("def main", 1)[1].split("while True:", 1)[0]
+    assert "if not bot_running():" in head, \
+        "main() must start the bot before entering the watch loop"
+    assert "start_with_retry" in head, \
+        "and it must use the retry, since a cold Steam start can outlast one wait"

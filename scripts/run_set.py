@@ -397,6 +397,22 @@ def main() -> int:
     last_size = log.stat().st_size if log else 0
     last_growth = time.time()
 
+    # Start the bot if it is not already running.
+    #
+    # This used to be left to the watch loop, which assumed the bot had been
+    # started separately (START BOT.bat). When it had not, the first health
+    # check -- a full POLL_SECONDS later -- found nothing and reported "the
+    # bot process is gone", then recovered by starting it. True, but it reads
+    # as a crash: three cold starts on 2026-12-15 each logged a failure and a
+    # recovery before playing a card, and a minute of every set was spent
+    # waiting for a check whose answer was already known.
+    if not bot_running():
+        say("no bot running -- starting one")
+        if not start_with_retry("startup"):
+            say("REFUSING TO START: the bot would not come up")
+            return 1
+        last_growth = time.time()
+
     while True:
         time.sleep(POLL_SECONDS)
         now = datetime.datetime.now()

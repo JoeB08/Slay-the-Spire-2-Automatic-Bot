@@ -44,17 +44,27 @@ if ($Status) {
 # the first. Within the window, a repeat fire is ignored rather than honoured.
 #
 # -Pause and -Resume are explicit and always obeyed; only the toggle debounces.
+# BOTH directions, which the first version of this got wrong. Debouncing only
+# the pause left resume exposed: a press resumed, and the second fire four
+# seconds later paused it again, so the switch oscillated and looked dead.
+# The stamp is a file of its own because the pause file does not exist while
+# running, so there is nothing to read an age from in that half of the cycle.
 $DebounceSeconds = 6
-if (-not $Pause -and -not $Resume -and (Test-Paused)) {
-    $age = (Get-Date) - (Get-Item $pauseFile).LastWriteTime
+$stamp = Join-Path $logsDir ".pause_toggle"
+if (-not $Pause -and -not $Resume -and (Test-Path $stamp)) {
+    $age = (Get-Date) - (Get-Item $stamp).LastWriteTime
     if ($age.TotalSeconds -lt $DebounceSeconds) {
-        Write-Host ("still PAUSED -- ignoring a repeat press {0:N1}s after the last one." -f $age.TotalSeconds) -ForegroundColor Yellow
-        Write-Host "Wait a moment, then press again to resume." -ForegroundColor DarkGray
+        $state = if (Test-Paused) { "PAUSED" } else { "running" }
+        Write-Host ("still $state -- ignoring a repeat press {0:N1}s after the last one." -f $age.TotalSeconds) -ForegroundColor Yellow
+        Write-Host "Wait a moment, then press again." -ForegroundColor DarkGray
         return
     }
 }
 
 $target = if ($Pause) { $true } elseif ($Resume) { $false } else { -not (Test-Paused) }
+
+# Stamp every honoured toggle, in either direction, so the next one debounces.
+Set-Content -Path $stamp -Value (Get-Date -Format o) -Encoding utf8
 
 if ($target) {
     Set-Content -Path $pauseFile -Value "paused" -Encoding utf8

@@ -30,9 +30,15 @@ A Windows shortcut hotkey sometimes fires more than once for one press.
 Measured live: four presses each produced a pause and an unwanted resume 4-5
 seconds later, so the bot never stayed stopped and the switch looked broken.
 
-The toggle ignores a repeat press within 6 seconds, so a double-fire is
-harmless -- it pauses and stays paused. To resume, wait a moment and press
-again. `-Pause` and `-Resume` are explicit and never debounced.
+The toggle ignores a repeat press within 6 seconds, **in either direction**,
+so a double-fire is harmless. To resume, wait a moment and press again.
+`-Pause` and `-Resume` are explicit and never debounced.
+
+Both directions matter. The first version debounced only the pause, which left
+resume exposed: a press resumed the bot and the second fire four seconds later
+paused it again, so the switch oscillated and looked dead. The timestamp lives
+in `logs/.pause_toggle` rather than on the pause file, because while the bot is
+running there is no pause file to read an age from.
 
 ### If the hotkey feels sluggish
 
