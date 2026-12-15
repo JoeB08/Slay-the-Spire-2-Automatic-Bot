@@ -958,3 +958,40 @@ That looks like a second finding and it is not yet one. 186 of the 903 are the
 misclassification above, so the number is contaminated by the very bug being
 fixed. It wants re-measuring after this change before anyone concludes the
 leftover-energy rule spends on the wrong thing.
+
+---
+
+## A pause switch, because watching is what finds the bugs (2026-12-15)
+
+Two of the bot's real defects were found by a person watching it play, not by
+reading logs: the Sandpit death counter, and the Survivor/Ricochet play the
+same evening. The logs held 186 instances of the second one and nobody noticed.
+Both needed a closer look at a board that was about to change, so the bot now
+stops on demand.
+
+`logs/PAUSE` existing is the whole state. The loop checks **before every poll**,
+so a pause takes effect in under a second and always lands *between* decisions
+-- checked after the poll instead, it could land between playing a card and
+reading the result, leaving the settle gate judging a board it never saw settle.
+
+A file rather than a signal or a socket, for three reasons: anything can toggle
+it, it survives a bot restart so a pause is not silently lost to recovery, and
+it is visible -- a stray one explains a bot that will not start playing.
+
+**The part that is easy to miss.** `run_set.py` declares a stall when the
+decision log stops growing for `STUCK_MINUTES` (8) and restarts the bot. A
+paused bot writes nothing, so without the switch being visible to the
+supervisor too, any pause over eight minutes would be read as a freeze and
+recovered from -- the exact opposite of what the watcher asked for. The
+supervisor imports the same `is_paused`, rather than keeping its own copy of
+the path, so the two cannot drift.
+
+Bound to a key with a Windows shortcut hotkey; `scripts/README-pause.md` has
+the steps, and an AutoHotkey line for anyone who wants it crisper.
+
+**Two mutations found weak tests rather than confirming work.** Nothing pinned
+the ordering, so a mutation that disabled the call entirely passed; and the
+replacement test searched the source as *text*, so neutering the call to
+`None and pause.wait_while_paused(...)` kept the substring and passed again.
+It reads the loop as an AST now and requires the call to be a statement before
+the poll.

@@ -56,6 +56,11 @@ from pathlib import Path
 BOT = Path(__file__).resolve().parent.parent
 LOGS = BOT / "logs"
 CONTROL = BOT / "scripts" / "bot_control.ps1"
+
+# The watcher's pause switch. Imported rather than reimplemented so there is one
+# definition of where the sentinel lives -- see bot/pause.py.
+sys.path.insert(0, str(BOT))
+from bot.pause import is_paused as paused  # noqa: E402
 API = "http://localhost:15526/api/v1/singleplayer"
 HERE = Path(__file__).parent
 WATCH_LOG = BOT / "logs" / "run_set.log"
@@ -384,6 +389,7 @@ def main() -> int:
         return 1
 
     restarts = 0
+    was_paused = False
     api_down = 0
     dead_end = 0
     last_count = count
@@ -441,6 +447,20 @@ def main() -> int:
         size = log.stat().st_size if log else 0
         if size > last_size:
             last_size, last_growth = size, time.time()
+        # A paused bot is not a frozen one. The pause switch exists so a run can
+        # be watched (bot/pause.py), and a paused bot writes nothing -- so
+        # without this the stall branch below declares a freeze after
+        # STUCK_MINUTES and restarts it, which is the opposite of what the
+        # watcher asked for. The clock is held rather than stopped: the moment
+        # the switch goes off, the bot gets the full STUCK_MINUTES to act.
+        if paused():
+            last_growth = time.time()
+            if not was_paused:
+                say("paused by the switch -- stall detection held")
+                was_paused = True
+        elif was_paused:
+            say("resumed")
+            was_paused = False
         static_for = (time.time() - last_growth) / 60.0
 
         # A dead mod cannot be restarted into life, so say so and stop rather

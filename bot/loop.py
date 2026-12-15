@@ -21,7 +21,7 @@ from typing import Any, Optional
 
 import requests
 
-from . import deck_memory, recording
+from . import deck_memory, pause, recording
 from .api_client import ApiClient, ApiError
 from .game_state import GameState
 from .recovery import MAX_CONSECUTIVE_RECOVERIES, RELAUNCH_WAIT_ATTEMPTS, RELAUNCH_WAIT_DELAY, StuckDetector, kill_and_relaunch
@@ -690,6 +690,13 @@ class BotLoop:
         self._abandon_preexisting_run()
         actions_taken = 0
         while self.max_actions is None or actions_taken < self.max_actions:
+            # Checked before the poll, so a pause lands between decisions and
+            # never between "card played" and "state read" -- which would
+            # leave the settle gate judging a board it never saw settle.
+            pause.wait_while_paused(
+                on_pause=lambda: self._log({"event": "paused"}),
+                on_resume=lambda: self._log({"event": "resumed"}),
+            )
             try:
                 raw = self.client.get_state()
             except Exception as e:  # transient connection hiccups -- keep polling
